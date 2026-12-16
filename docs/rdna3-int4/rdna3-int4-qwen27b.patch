@@ -17,13 +17,16 @@ the tile-kernel combine fold and the extra GDN tests.
 Rotated weights are marked per file, so an ordinary Q4_0 draft model loaded
 beside a rotated INT4 file is left alone.
 
+Optional MTP drafting in serve.sh, off by default. With both UI options off, a
+chat page left in the build folder is no longer embedded.
+
 Assisted-by: Claude
 ---
  conversion/qwen.py                              |    4 +-
  examples/rdna3-int4/preflight.sh                |  342 ++++++
  examples/rdna3-int4/quantize_head.cpp           |   35 +
  examples/rdna3-int4/run.sh                      |   23 +
- examples/rdna3-int4/serve.sh                    |   13 +
+ examples/rdna3-int4/serve.sh                    |   27 +
  examples/rdna3-int4/verify.sh                   |  394 ++++++
  ggml/include/ggml.h                             |    1 +
  ggml/src/ggml-cuda/fattn-rdna3.cu               |  293 +++++
@@ -39,6 +42,7 @@ Assisted-by: Claude
  ggml/src/ggml-cuda/mm-skinny-rdna3.cuh          |    6 +
  ggml/src/ggml-cuda/mm.cu                        |   50 +-
  ggml/src/ggml-cuda/mmvq.cu                      |   19 +-
+ scripts/ui-assets.cmake                         |    6 +
  src/llama-model-loader.cpp                      |   14 +
  src/llama-model-loader.h                        |    1 +
  tools/rdna3-int4-quant/gptq_layerwise.py        |  286 +++++
@@ -46,7 +50,7 @@ Assisted-by: Claude
  tools/rdna3-int4-quant/make_pairs.py            |  134 ++
  tools/rdna3-int4-quant/mix_calib.py             |  106 ++
  tools/rdna3-int4-quant/rotate_quantize_split.py |  127 ++
- 27 files changed, 4293 insertions(+), 5 deletions(-)
+ 28 files changed, 4313 insertions(+), 5 deletions(-)
  create mode 100755 examples/rdna3-int4/preflight.sh
  create mode 100644 examples/rdna3-int4/quantize_head.cpp
  create mode 100755 examples/rdna3-int4/run.sh
@@ -506,10 +510,10 @@ index 00000000..15d1c56c
 +exec "$INT4_BIN/$tool" -m "$INT4_MODEL" -ngl 99 -t 12 "$@"
 diff --git a/examples/rdna3-int4/serve.sh b/examples/rdna3-int4/serve.sh
 new file mode 100755
-index 00000000..e2a7df1f
+index 00000000..1375b235
 --- /dev/null
 +++ b/examples/rdna3-int4/serve.sh
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,27 @@
 +#!/usr/bin/env bash
 +set -euo pipefail
 +script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -517,12 +521,26 @@ index 00000000..e2a7df1f
 +# INT4_ALIAS: model name the server reports, INT4_CKPT: recurrent-state checkpoints kept in host RAM (0 = fastest prompt processing, more lets long chats reuse the cache)
 +# Every layer stays on the GPU (-ngl 99 in run.sh) and the context is fixed by -c, so llama.cpp's automatic fitting is off: it only
 +# adjusts settings left unset. If the context does not fit, the server stops at start-up with an out-of-memory error; lower INT4_CTX.
++# Speculative decoding is off by default. To turn it on, set INT4_MTP to an ordinary MTP draft GGUF of the same model (for example ggml-org's
++# mtp-Qwen3.8-27B-Q4_0.gguf): the model then guesses INT4_MTP_N tokens ahead (default 2) and checks them in one pass. The full model still decides
++# every token. It takes about 1-2 GB of VRAM, so use it with INT4_KV=q8_0. INT4_MTP=off, or leaving it unset, turns it off.
 +kv="${INT4_KV:-f16}"
++unset LLAMA_ARG_SPEC_TYPE   # llama.cpp would add it to the choice made here
++spec=(--spec-type none)
++case "${INT4_MTP:-off}" in
++    off|0|no|false) echo "MTP speculative decoding: off" >&2 ;;
++    *)
++        [[ -f "$INT4_MTP" ]] || { echo "INT4_MTP must be the path of an MTP draft file, or off; not found: $INT4_MTP" >&2; exit 2; }
++        n="${INT4_MTP_N:-2}"
++        [[ "$n" =~ ^[1-9][0-9]*$ ]] || { echo "INT4_MTP_N must be a number from 1 up, not: $n" >&2; exit 2; }
++        echo "MTP speculative decoding: on, $n tokens ahead" >&2
++        spec=(--spec-type draft-mtp -md "$INT4_MTP" -ngld 99 --spec-draft-n-max "$n" -ctkd q8_0 -ctvd q8_0) ;;
++esac
 +exec "$script_dir/run.sh" llama-server \
 +    --alias "${INT4_ALIAS:-qwen3.8-27b-int4}" --host 127.0.0.1 --port 8080 \
 +    -tb 12 -b 2048 -ub 512 -c "${INT4_CTX:-65536}" -np 1 -ctk "$kv" -ctv "$kv" -fa on \
 +    --metrics --perf --timeout 3600 --no-cache-idle-slots --cache-ram 0 \
-+    --ctx-checkpoints "${INT4_CKPT:-0}" --fit off --spec-type none "$@"
++    --ctx-checkpoints "${INT4_CKPT:-0}" --fit off "${spec[@]}" "$@"
 diff --git a/examples/rdna3-int4/verify.sh b/examples/rdna3-int4/verify.sh
 new file mode 100755
 index 00000000..56037d9b
@@ -3960,6 +3978,23 @@ index 6271e851..182f61f6 100644
          src1_q8_1_d = src1_q8_1.get();
      }
  
+diff --git a/scripts/ui-assets.cmake b/scripts/ui-assets.cmake
+index 1ba7149b..00ae005d 100644
+--- a/scripts/ui-assets.cmake
++++ b/scripts/ui-assets.cmake
+@@ -679,6 +679,12 @@ endif()
+ # ---------------------------------------------------------------------------
+ # 4. Fallback: warn about stale or missing assets, then emit whatever we have
+ # ---------------------------------------------------------------------------
++if(NOT BUILD_UI AND NOT HF_ENABLED)
++    # both sources are off, so no UI is wanted: a page left in this build folder by an earlier build must not be embedded either
++    message(STATUS "UI: turned off, building without an embedded UI")
++    emit_files("${DIST_DIR}-none")
++    return()
++endif()
+ if(NOT provisioned)
+     if(EXISTS "${DIST_DIR}/index.html")
+         message(WARNING "UI: provisioning failed; embedding stale assets from ${DIST_DIR}")
 diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
 index d076412e..c7013f07 100644
 --- a/src/llama-model-loader.cpp

@@ -29,7 +29,7 @@ The `qwen38-port` branch is an independent port. It is **not affiliated with or 
 
 ## Revision of December 15, 2026
 
-This is a new revision of the port, dated December 15, 2026. The first revision (November 2026) was built on llama.cpp `f8caa5e` (Nov 19, 2026). This one moves to llama.cpp `557d166` (Dec 15, 2026), takes out the parts that llama.cpp now does itself, and keeps only what it still lacks. The patch went from 37 files and about 5,400 added lines to 27 files and about 4,300. The November revision is kept in this branch's history.
+This is a new revision of the port, dated December 15, 2026. The first revision (November 2026) was built on llama.cpp `f8caa5e` (Nov 19, 2026). This one moves to llama.cpp `557d166` (Dec 15, 2026), takes out the parts that llama.cpp now does itself, and keeps only what it still lacks. The patch went from 37 files and about 5,400 added lines to 28 files and about 4,300. The November revision is kept in this branch's history.
 
 **Taken out, because llama.cpp now does these itself:**
 
@@ -51,6 +51,7 @@ This is a new revision of the port, dated December 15, 2026. The first revision 
 - Multilingual calibration is now optional. English WikiText is the default calibration text, as in the original fork, so the setup suits English and general use as it stands; the multilingual mix and translation pairs are an extra step for anyone working in other languages.
 - `verify.sh --switches` times only the speedups that remain.
 - Dec 16 fix: rotated weights are marked per file. Before, an ordinary Q4_0 model loaded beside the INT4 file, such as a draft model, was mistaken for a rotated one.
+- Dec 16: optional speculative decoding with a separate MTP file (`INT4_MTP`, off by default), and build steps that leave out llama.cpp's web chat page, which contains non-commercial logo material.
 
 **Kept from the November revision:** the INT4 WMMA kernels, the RDNA3 prefill attention kernel with Q8 cache support, the small prefill matmul (now for prefill only), the IQ4_XS head cache, the calibration and GPTQ options, the check scripts, and Qwen3.5-4B and 9B support.
 
@@ -124,7 +125,7 @@ llama.cpp's contribution rules allow AI-generated code, but the person submittin
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE). The port modifies llama.cpp (Copyright (c) 2023-2026 The ggml authors) and includes code from Sachin Mahesh's fork, which is distributed under the same MIT license. Qwen3.8-27B is released by the Qwen team under its own license, and no model weights are included here.
+MIT, see [`LICENSE`](LICENSE). The port modifies llama.cpp (Copyright (c) 2023-2026 The ggml authors) and includes code from Sachin Mahesh's fork, which is distributed under the same MIT license. Qwen3.8-27B is released by the Qwen team under Apache 2.0, and no model weights are included here.
 
 ---
 
