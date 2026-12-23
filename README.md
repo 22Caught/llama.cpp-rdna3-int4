@@ -27,18 +27,33 @@ His approach stores the weights Hadamard-rotated and GPTQ-quantized to 4 bits, a
 
 The `qwen38-port` branch is an independent port. It is **not affiliated with or endorsed by Sachin Mahesh or the llama.cpp project**. Please report problems with this port in this repository's [issues](https://github.com/22Caught/llama.cpp-rdna3-int4/issues), not to them.
 
+## Timeline
+
+| Date | What happened |
+|---|---|
+| Aug 3, 2026 | The llama.cpp version that the original fork is built on |
+| **Nov 1, 2026** | **Original repository created**: [SILVERTHRONE32/llama.cpp-rdna3-int4](https://github.com/SILVERTHRONE32/llama.cpp-rdna3-int4), by Sachin Mahesh |
+| Nov 4, 2026 | The last commit of his that this port uses (`5e851d6`) |
+| **Dec 3, 2026** | **This fork created**, with the first version of the forward port, on llama.cpp of Nov 19 (`f8caa5e`) |
+| Dec 15, 2026 | Second version, on llama.cpp of Dec 15 (`557d166`) |
+| Dec 16, 2026 | Fixes and optional speculative decoding. The Qwen4 version starts in its own repository, [llama.cpp-rdna3-qwen4](https://github.com/22Caught/llama.cpp-rdna3-qwen4) |
+
 ## Revision of December 15, 2026
 
-This is a new revision of the port, dated December 15, 2026. The first revision (November 2026) was built on llama.cpp `f8caa5e` (Nov 19, 2026). This one moves to llama.cpp `557d166` (Dec 15, 2026), takes out the parts that llama.cpp now does itself, and keeps only what it still lacks. The patch went from 37 files and about 5,400 added lines to 28 files and about 4,300. The November revision is kept in this branch's history.
+This is a new revision of the port, dated December 15, 2026. The first revision, published December 3, 2026, was built on llama.cpp `f8caa5e` (Nov 19, 2026). This one moves to llama.cpp `557d166` (Dec 15, 2026), takes out the parts that llama.cpp now does itself, and keeps only what it still lacks. The patch went from 37 files and about 5,400 added lines to 28 files and about 4,300. The first revision is kept in this branch's history.
 
-**Taken out, because llama.cpp now does these itself:**
+**Taken out, because llama.cpp now does these itself.** The right column says when each change was merged into llama.cpp:
 
-- the one-launch attention q/k norm, RoPE and KV-cache write
-- the gated-delta-net convolution fusion
-- the gated-delta-net decode kernel, with its q/k norm, gate and state-row folds
-- the matvec + residual-add fusion in decode
-- batched input uploads (`GGML_CUDA_BATCH_INPUTS`)
-- the fork's extra gated-delta-net tests (llama.cpp's own tests now cover the same cases)
+| Taken out | In the original fork since | What llama.cpp has |
+|---|---|---|
+| The one-launch attention q/k norm, RoPE and KV-cache write | Nov 2 | The same, since Aug 9 ([#26767](https://github.com/ggml-org/llama.cpp/pull/26767)), and for Qwen's interleaved RoPE since Nov 24 ([#32500](https://github.com/ggml-org/llama.cpp/pull/32500)) |
+| The gated-delta-net convolution fusion | Nov 2 | The same, since Dec 8 ([#33868](https://github.com/ggml-org/llama.cpp/pull/33868)) |
+| The gated-delta-net decode kernel, with its q/k norm, gate and state-row folds | Nov 2 | The same, since Dec 8 ([#33868](https://github.com/ggml-org/llama.cpp/pull/33868)) |
+| The matvec + residual-add fusion in decode | Nov 2 | Already in the version the original fork is built on (Aug 3) |
+| Batched input uploads (`GGML_CUDA_BATCH_INPUTS`) | Nov 4 | Its own version, since Nov 25 ([#30685](https://github.com/ggml-org/llama.cpp/pull/30685)) |
+| The fork's extra gated-delta-net tests | Nov 2 | Tests of the same kind, since Oct 14 ([#29353](https://github.com/ggml-org/llama.cpp/pull/29353)) |
+
+Aug 9 and Oct 14 come before the original fork's own dates because it is built on llama.cpp of Aug 3, which did not have those two changes yet.
 
 **Left out for now:** five smaller decode fusions that were built on fork fusions llama.cpp has since replaced (the convolution inside the qkv matvec, the z projection sharing the qkv launch, the alpha/beta projections inside the gated-delta-net kernel, the q/k/v projections in one launch, and the decode attention combine). Bringing them back needs new kernel work. Estimated cost: 3-4% of decode speed.
 
@@ -53,7 +68,7 @@ This is a new revision of the port, dated December 15, 2026. The first revision 
 - Dec 16 fix: rotated weights are marked per file. Before, an ordinary Q4_0 model loaded beside the INT4 file, such as a draft model, was mistaken for a rotated one.
 - Dec 16: optional speculative decoding with a separate MTP file (`INT4_MTP`, off by default), and build steps that leave out llama.cpp's web chat page, which contains non-commercial logo material.
 
-**Kept from the November revision:** the INT4 WMMA kernels, the RDNA3 prefill attention kernel with Q8 cache support, the small prefill matmul (now for prefill only), the IQ4_XS head cache, the calibration and GPTQ options, the check scripts, and Qwen3.5-4B and 9B support.
+**Kept from the first revision:** the INT4 WMMA kernels, the RDNA3 prefill attention kernel with Q8 cache support, the small prefill matmul (now for prefill only), the IQ4_XS head cache, the calibration and GPTQ options, the check scripts, and Qwen3.5-4B and 9B support.
 
 **Gained from the newer llama.cpp:** a Q8 attention kernel tuned for RDNA (faster writing with a Q8 cache at long context), faster model loading on ROCm, leaner checkpoints for long conversations, and the fix for a compiler crash with LLVM 21.
 
@@ -62,7 +77,7 @@ This is a new revision of the port, dated December 15, 2026. The first revision 
 | Commit | What it is |
 |---|---|
 | `5e851d6` and earlier | Sachin Mahesh's fork, unchanged |
-| Nov 2026 commits | The first port, onto llama.cpp `f8caa5e` (Nov 19), kept in the history |
+| Dec 3-4 commits | The first port, onto llama.cpp `f8caa5e` (Nov 19), kept in the history |
 | Move to upstream llama.cpp 557d166 | The source of official llama.cpp at `557d166`, as a snapshot (upstream's own history lives in [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp)) |
 | Port the RDNA3 INT4 speed path onto 557d166 | The port: 25 files, about 4,300 added lines |
 | ci: adapt upstream workflows to this fork | Removes three workflows that cannot run here and moves the Python type check to a GitHub-hosted runner |
