@@ -37,11 +37,11 @@ The `qwen38-port` branch is an independent port. It is **not affiliated with or 
 | **Dec 3, 2026** | **This fork created**, with the first version of the forward port, on llama.cpp of Nov 19 (`f8caa5e`) |
 | Dec 15, 2026 | Second version, on llama.cpp of Dec 15 (`557d166`) |
 | Dec 16, 2026 | Fixes and optional speculative decoding. The Qwen4 version starts in its own repository, [llama.cpp-rdna3-qwen4](https://github.com/22Caught/llama.cpp-rdna3-qwen4) |
-| Dec 23, 2026 | Fixes found in a software simulation of the card (the RDNA3 attention kernel now runs on the 27B), and unused code removed |
+| Dec 23, 2026 | Fixes found in a software simulation of the card (the RDNA3 attention kernel now runs on the 27B), unused code removed, and an optional disk cache for documents |
 
 ## Revision of December 15, 2026
 
-This is a new revision of the port, dated December 15, 2026. The first revision, published December 3, 2026, was built on llama.cpp `f8caa5e` (Nov 19, 2026). This one moves to llama.cpp `557d166` (Dec 15, 2026), takes out the parts that llama.cpp now does itself, and keeps only what it still lacks. The patch went from 37 files and about 5,400 added lines to 29 files and about 3,900. The first revision is kept in this branch's history.
+This is a new revision of the port, dated December 15, 2026. The first revision, published December 3, 2026, was built on llama.cpp `f8caa5e` (Nov 19, 2026). This one moves to llama.cpp `557d166` (Dec 15, 2026), takes out the parts that llama.cpp now does itself, and keeps only what it still lacks. The patch went from 37 files and about 5,400 added lines to 29 files and about 3,900; the disk cache added on December 23 is llama.cpp's own code and adds 16 files and about 1,050 lines. The first revision is kept in this branch's history.
 
 **Taken out, because llama.cpp now does these itself.** The right column says when each change was merged into llama.cpp:
 
@@ -75,6 +75,7 @@ Aug 9 and Oct 14 come before the original fork's own dates because it is built o
 - `GGML_MV_ROT=0`, which `verify.sh --switches` uses, no longer stops the program with an error.
 - The kernel self-tests cover 6 heads per K/V head, and use a fair rounding limit for the chunked gated-delta-net kernel, which would otherwise have printed FAIL over differences of 0.03-0.05%.
 - The guide no longer says a Q8 cache speeds up writing on the 27B, and quotes the right MTP figures.
+- **New, off by default: documents can be kept between sessions.** `INT4_DISK=<folder>` saves what the server has read and picks it up again after a restart. This is llama.cpp's own disk prompt cache ([#32303](https://github.com/ggml-org/llama.cpp/pull/32303), Dec 16), brought forward from a newer version; llama.cpp calls it experimental. See [the guide](docs/rdna3-int4/SETUP.md#keep-documents-between-sessions-optional).
 - **About 470 lines of unused code are gone:** the fork's development modes (`GGML_INT4=1` and `2`, `GGML_INT4_INPLACE=0`), the kernels for weight groups of 64 and 128 (the recipe uses 32), and leftover experiments in the output-head and gated-delta-net code. Every kernel that stays compiles to the same RX 7900 XT machine code as before. A rotated model on an AMD card outside the RX 7000 family used to run slowly; now it stops with a clear message.
 
 **Kept from the first revision:** the INT4 WMMA kernels, the RDNA3 prefill attention kernel with Q8 cache support, the small prefill matmul (now for prefill only), the IQ4_XS head cache, the calibration and GPTQ options, the check scripts, and Qwen3.5-4B and 9B support.
@@ -107,6 +108,7 @@ The port contains:
   - an 8-bit output-layer option (`--embd q8_0`)
   - removal of hard-coded paths
   - launcher settings for cache type, context size, checkpoints and model name
+  - llama.cpp's newer disk prompt cache (`INT4_DISK`), to keep long documents between sessions; off by default
   - preflight and verification scripts, for Qwen3.8-27B and the fork's original Qwen3.5-4B and 9B
 
 Every change from the fork is listed in the guide's [change table](docs/rdna3-int4/SETUP.md#what-changed-versus-the-original-fork).

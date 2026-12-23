@@ -4,7 +4,7 @@ Last updated Dec 23, 2026. Part of the `qwen38-port` branch of [22Caught/llama.c
 
 ## What you get
 
-The `qwen38-port` branch brings the SILVERTHRONE32 RDNA3 INT4 speed path onto llama.cpp master as of commit `557d166` (Dec 15, 2026): it is that commit's source with the port applied, 29 files changed (about 3,900 added lines, including the check scripts and calibration tools). The same change is also included as a single patch, [`rdna3-int4-qwen27b.patch`](rdna3-int4-qwen27b.patch), next to this guide.
+The `qwen38-port` branch brings the SILVERTHRONE32 RDNA3 INT4 speed path onto llama.cpp master as of commit `557d166` (Dec 15, 2026): it is that commit's source with the port applied, 45 files changed: the port itself (29 files, about 3,900 added lines, including the check scripts and calibration tools) and llama.cpp's own disk prompt cache, brought forward from a newer version (16 files, about 1,050 lines). The same change is also included as a single patch, [`rdna3-int4-qwen27b.patch`](rdna3-int4-qwen27b.patch), next to this guide.
 
 It contains the INT4 WMMA kernels, the RDNA3 gated-delta-net prefill and flash-attention kernels, the decode fusions upstream lacks, the IQ4_XS head cache, the launch scripts and the quantization tools, plus Q8 cache support and optional multilingual calibration added in the port. Upstream llama.cpp now does several of the fork's other speedups itself, so those are left to upstream; the table at the end lists them. It leaves out the fork's Ossicle audio changes.
 
@@ -246,6 +246,25 @@ GGML_FA_RDNA3_Q8=0 examples/rdna3-int4/run.sh llama-bench -ctk q8_0 -ctv q8_0 -f
 
 Finally, confirm the Q8 cache does not hurt quality: run the quality perplexity command from above again with `-ctk q8_0 -ctv q8_0` added. It should land within about 0.5% of the F16 result.
 
+### Keep documents between sessions (optional)
+
+The server can save the documents and conversations it has read to disk, and pick them up again later, even after a restart. Without this, a 100,000-token document is read again from the start each time, which takes at least a minute and a half in the quality preset. It is off by default. To turn it on, set `INT4_DISK` to a folder:
+
+```bash
+INT4_DISK="$HOME/int4-documents" INT4_KV=q8_0 INT4_CTX=98304 GGML_INT4_PREFILL=quality \
+  examples/rdna3-int4/serve.sh
+```
+
+- **Stop the server with one Ctrl+C and let it finish.** It saves when it stops, and when it needs room for other conversations. If it is killed, or the computer loses power, whatever was not saved yet is gone.
+- **Follow-up questions** in a saved conversation continue where you left off. **A new chat about the same document** re-reads only about the last 500 tokens, if the document comes first, word for word the same, and the question after it.
+- **Disk space:** about 4 GB for a 100,000-token document. `INT4_DISK_GB` is the most the folder may hold (default 100); the oldest files are removed first. Continuing a conversation can leave its earlier copy in the folder until then.
+- **Memory:** up to 8 GB more system RAM while the server runs.
+- **Checkpoints:** `INT4_DISK` sets `INT4_CKPT` to 8 by itself. Don't set it to 0: Qwen's recurrent state can only be picked up at a checkpoint, so everything would be read again.
+- **Privacy:** the files contain the text of your documents. The launcher makes them readable by your user only. To delete everything saved, delete the folder.
+- **Changing the model file, the cache type (`INT4_KV`) or the drafting setup** makes the saved files unusable for the new setup; documents are then read again.
+
+This is llama.cpp's own prompt cache on disk ([#32303](https://github.com/ggml-org/llama.cpp/pull/32303), Dec 16), brought forward from a newer version. llama.cpp calls it experimental. It was tested here with small models, on a CPU and on the simulated card; not on a real GPU, and not together with MTP drafting.
+
 ## Settings for accurate document work
 
 For faithful quoting and facts from documents, use the `quality` preset, keep every document inside the context, and keep the temperature low. Speculative decoding is off by default, in both of its forms: n-gram (no extra file) and MTP (a separate draft file). Either is an option for faster writing; see below.
@@ -389,5 +408,6 @@ The fork branched from llama.cpp on Aug 3, 2026; this version sits on llama.cpp 
 | Calibration for translation | Optional: make_pairs.py (original + English paragraphs from parallel text); mix_calib.py --weight for a bigger English share, interleaved evenly | When the job is translating into English, calibration should see that pattern |
 | GPTQ calibration | --act-order and --sequential options; large calibration sets kept in system RAM; a clear message when the text is too short | Standard GPTQ refinements the script lacked; 512 x 2,048 samples (about 10 GiB) do not fit in VRAM. Off by default, so the original recipe is reproduced bit for bit |
 | Server launcher | INT4_KV, INT4_CTX, INT4_CKPT and INT4_ALIAS settings | Cache type, context, checkpoints and model name were hardcoded |
+| Disk prompt cache | llama.cpp's [#32303](https://github.com/ggml-org/llama.cpp/pull/32303) (Dec 16) added without its tests; `INT4_DISK` turns it on (Dec 23) | Long documents need not be read again after a restart. It drops out of the patch when the port moves to a newer llama.cpp |
 
 This port is not submitted to upstream llama.cpp. Its rules allow AI-generated code, but the person submitting it must answer for every line and report measured results, and this port has not yet run on a GPU. It is published here for people who want to try it on their own hardware.
