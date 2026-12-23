@@ -399,7 +399,7 @@ static void launch_gated_delta_net(
 //       P = tril(exp(g_t - g_j) q_t.k_j)  (the k.k / q.k products on f16 WMMA).
 //   gdn_chunk_scan (sequential over the chunks of a head, parallel over head x seq x value-column block):  with the state S0 [128 x NB]
 //       delta = U - Wm S0,   out = scale (Qg S0 + P delta),   S <- exp(g_C) S + Kd^T delta,   all on f16 WMMA with f32 accumulation;
-//       the f32 state lives in the WMMA accumulators, an f16 copy (plus an optional f16 residual) in LDS for the B operand.
+//       the f32 state lives in the WMMA accumulators, an f16 copy in LDS for the B operand.
 // ---------------------------------------------------------------------------------------------------------------------------------
 #if defined(__GFX11__) || !defined(__HIP_DEVICE_COMPILE__)
 #define GDN_WMMA_OK 1
@@ -622,36 +622,29 @@ gdn_chunk_prep(const float * __restrict__ q, const float * __restrict__ k, const
     if (tid == 0) { gc[id] = eg[C - 1]; }
 }
 
-template <int NT, bool SPLIT>
 __global__ void __launch_bounds__(128, 2)
 gdn_chunk_scan(const _Float16 * __restrict__ wm, const float * __restrict__ uu, const _Float16 * __restrict__ qg,
                const _Float16 * __restrict__ kdt, const _Float16 * __restrict__ pp, const float * __restrict__ gc,
                const float * __restrict__ s_in, float * __restrict__ out, float * __restrict__ s_out,
                int64_t H, int64_t n_tokens, int64_t NC, float scale, int64_t out_s3) {
-    constexpr int C = GDN_C, D = GDN_D, NB = NT * 16, SP = GDN_KP, DP = GDN_DP;
+    constexpr int C = GDN_C, D = GDN_D, NB = 16, SP = GDN_KP, DP = GDN_DP;
     const int tid = threadIdx.x, w = tid >> 5, lane = tid & 31, hh = lane >> 4, lc = lane & 15;
     const int h = blockIdx.y, seq = blockIdx.z, col0 = blockIdx.x * NB;
 
     __shared__ __align__(16) _Float16 st[2][NB][SP];
-    __shared__ __align__(16) _Float16 stl[SPLIT ? 2 : 1][SPLIT ? NB : 1][SP];
     __shared__ __align__(16) _Float16 dt[NB][DP];
-    __shared__ __align__(16) _Float16 dtl[SPLIT ? NB : 1][SPLIT ? DP : 1];
 
     const int64_t soff = ((int64_t) seq * H + h) * D * D + (int64_t) col0 * D;
-    gdn_f8 sacc[2][NT];
+    gdn_f8 sacc[2];
 #pragma unroll
     for (int mt = 0; mt < 2; mt++)
 #pragma unroll
-        for (int nt = 0; nt < NT; nt++)
-#pragma unroll
-            for (int i = 0; i < 8; i++) {
-                const int dk = 32 * w + 16 * mt + 2 * i + hh, n = 16 * nt + lc;
-                const float x = s_in[soff + (int64_t) n * D + dk];
-                sacc[mt][nt][i] = x;
-                const _Float16 xh = (_Float16) x;
-                st[0][n][dk] = xh;
-                if constexpr (SPLIT) { stl[0][n][dk] = (_Float16) (x - (float) xh); }
-            }
+        for (int i = 0; i < 8; i++) {
+            const int dk = 32 * w + 16 * mt + 2 * i + hh;
+            const float x = s_in[soff + (int64_t) lc * D + dk];
+            sacc[mt][i] = x;
+            st[0][lc][dk] = (_Float16) x;
+        }
     __syncthreads();
 
     for (int c = 0; c < NC; c++) {
@@ -661,105 +654,62 @@ gdn_chunk_scan(const _Float16 * __restrict__ wm, const float * __restrict__ uu, 
         const float * uc = uu + id * C * D;
 
         // delta = U - Wm S0   (Wm is stored negated), and the state half of the output, Qg S0, from the same S0 fragments
-        gdn_f8 ad[NT], ao[NT];
+        gdn_f8 ad, ao = gdn_f8{0, 0, 0, 0, 0, 0, 0, 0};
 #pragma unroll
-        for (int nt = 0; nt < NT; nt++) {
-            ao[nt] = gdn_f8{0, 0, 0, 0, 0, 0, 0, 0};
-#pragma unroll
-            for (int i = 0; i < 8; i++) { ad[nt][i] = uc[(16 * w + 2 * i + hh) * D + col0 + 16 * nt + lc]; }
-        }
+        for (int i = 0; i < 8; i++) { ad[i] = uc[(16 * w + 2 * i + hh) * D + col0 + lc]; }
 #pragma unroll
         for (int ks = 0; ks < 8; ks++) {
             const gdn_h16 a  = gdn_ld16(wmc + (16 * w + lc) * D + 16 * ks);
             const gdn_h16 aq = gdn_ld16(qgc + (16 * w + lc) * D + 16 * ks);
-#pragma unroll
-            for (int nt = 0; nt < NT; nt++) {
-                const gdn_h16 b = gdn_ld16(&st[cur][16 * nt + lc][16 * ks]);
-                ad[nt] = gdn_wmma(a, b, ad[nt]);
-                ao[nt] = gdn_wmma(aq, b, ao[nt]);
-                if constexpr (SPLIT) {
-                    const gdn_h16 bl = gdn_ld16(&stl[cur][16 * nt + lc][16 * ks]);
-                    ad[nt] = gdn_wmma(a, bl, ad[nt]);
-                    ao[nt] = gdn_wmma(aq, bl, ao[nt]);
-                }
-            }
+            const gdn_h16 b  = gdn_ld16(&st[cur][lc][16 * ks]);
+            ad = gdn_wmma(a, b, ad);
+            ao = gdn_wmma(aq, b, ao);
         }
 #pragma unroll
-        for (int nt = 0; nt < NT; nt++)
-#pragma unroll
-            for (int i = 0; i < 8; i++) {
-                const _Float16 hv = (_Float16) ad[nt][i];
-                dt[16 * nt + lc][16 * w + 2 * i + hh] = hv;
-                if constexpr (SPLIT) { dtl[16 * nt + lc][16 * w + 2 * i + hh] = (_Float16) (ad[nt][i] - (float) hv); }
-            }
+        for (int i = 0; i < 8; i++) { dt[lc][16 * w + 2 * i + hh] = (_Float16) ad[i]; }
         __syncthreads();
 
         // out = scale (Qg S0 + P delta)
 #pragma unroll
         for (int ks = 0; ks < 4; ks++) {
             if (ks > w) { break; }
-            const gdn_h16 a = gdn_ld16(ppc + (16 * w + lc) * C + 16 * ks);
-#pragma unroll
-            for (int nt = 0; nt < NT; nt++) {
-                ao[nt] = gdn_wmma(a, gdn_ld16(&dt[16 * nt + lc][16 * ks]), ao[nt]);
-                if constexpr (SPLIT) { ao[nt] = gdn_wmma(a, gdn_ld16(&dtl[16 * nt + lc][16 * ks]), ao[nt]); }
-            }
+            ao = gdn_wmma(gdn_ld16(ppc + (16 * w + lc) * C + 16 * ks), gdn_ld16(&dt[lc][16 * ks]), ao);
         }
 #pragma unroll
-        for (int nt = 0; nt < NT; nt++)
-#pragma unroll
-            for (int i = 0; i < 8; i++) {
-                const int64_t tok = (int64_t) c * C + 16 * w + 2 * i + hh;
-                if (tok < n_tokens) { out[(int64_t) seq * out_s3 + ((int64_t) tok * H + h) * D + col0 + 16 * nt + lc] = ao[nt][i] * scale; }
-            }
+        for (int i = 0; i < 8; i++) {
+            const int64_t tok = (int64_t) c * C + 16 * w + 2 * i + hh;
+            if (tok < n_tokens) { out[(int64_t) seq * out_s3 + ((int64_t) tok * H + h) * D + col0 + lc] = ao[i] * scale; }
+        }
 
         // S <- exp(g_C) S + Kd^T delta
         const float gC = gc[id];
-#pragma unroll
-        for (int mt = 0; mt < 2; mt++)
-#pragma unroll
-            for (int nt = 0; nt < NT; nt++) { sacc[mt][nt] *= gC; }
+        sacc[0] *= gC; sacc[1] *= gC;
 #pragma unroll
         for (int ks = 0; ks < 4; ks++) {
 #pragma unroll
             for (int mt = 0; mt < 2; mt++) {
-                const gdn_h16 a = gdn_ld16(kdc + (32 * w + 16 * mt + lc) * C + 16 * ks);
-#pragma unroll
-                for (int nt = 0; nt < NT; nt++) {
-                    sacc[mt][nt] = gdn_wmma(a, gdn_ld16(&dt[16 * nt + lc][16 * ks]), sacc[mt][nt]);
-                    if constexpr (SPLIT) { sacc[mt][nt] = gdn_wmma(a, gdn_ld16(&dtl[16 * nt + lc][16 * ks]), sacc[mt][nt]); }
-                }
+                sacc[mt] = gdn_wmma(gdn_ld16(kdc + (32 * w + 16 * mt + lc) * C + 16 * ks), gdn_ld16(&dt[lc][16 * ks]), sacc[mt]);
             }
         }
 #pragma unroll
         for (int mt = 0; mt < 2; mt++)
 #pragma unroll
-            for (int nt = 0; nt < NT; nt++)
-#pragma unroll
-                for (int i = 0; i < 8; i++) {
-                    const int dk = 32 * w + 16 * mt + 2 * i + hh, n = 16 * nt + lc;
-                    const _Float16 xh = (_Float16) sacc[mt][nt][i];
-                    st[cur ^ 1][n][dk] = xh;
-                    if constexpr (SPLIT) { stl[cur ^ 1][n][dk] = (_Float16) (sacc[mt][nt][i] - (float) xh); }
-                }
+            for (int i = 0; i < 8; i++) { st[cur ^ 1][lc][32 * w + 16 * mt + 2 * i + hh] = (_Float16) sacc[mt][i]; }
         __syncthreads();
     }
 
 #pragma unroll
     for (int mt = 0; mt < 2; mt++)
 #pragma unroll
-        for (int nt = 0; nt < NT; nt++)
-#pragma unroll
-            for (int i = 0; i < 8; i++) {
-                const int dk = 32 * w + 16 * mt + 2 * i + hh, n = 16 * nt + lc;
-                s_out[soff + (int64_t) n * D + dk] = sacc[mt][nt][i];
-            }
+        for (int i = 0; i < 8; i++) {
+            const int dk = 32 * w + 16 * mt + 2 * i + hh;
+            s_out[soff + (int64_t) lc * D + dk] = sacc[mt][i];
+        }
 }
 
 } // namespace
 
-static int gdn_chunk_mode()    { static const int v = getenv("GGML_GDN_CHUNK")     ? atoi(getenv("GGML_GDN_CHUNK"))     : 1;  return v; }  // 0 off, 1 f16, 2 f16 + residual
-static int gdn_chunk_min_tok() { static const int v = getenv("GGML_GDN_CHUNK_MIN") ? atoi(getenv("GGML_GDN_CHUNK_MIN")) : 64; return v; }
+static bool gdn_chunk_enabled() { static const bool v = !getenv("GGML_GDN_CHUNK") || atoi(getenv("GGML_GDN_CHUNK")) != 0; return v; }
 
 // callers check gdn_chunk_applies first
 static void gdn_chunk_launch(ggml_backend_cuda_context & ctx,
@@ -768,8 +718,6 @@ static void gdn_chunk_launch(ggml_backend_cuda_context & ctx,
         int64_t S_v, int64_t H, int64_t n_tokens, int64_t n_seqs,
         int64_t sq1, int64_t sq2, int64_t sq3, int64_t sv1, int64_t sv2, int64_t sv3,
         int64_t sb1, int64_t sb2, int64_t sb3, int64_t neqk1, int64_t rq3, float scale, cudaStream_t stream) {
-    static const int nt_sel = getenv("GGML_GDN_NT") ? atoi(getenv("GGML_GDN_NT")) : 1;
-    const int mode = gdn_chunk_mode();
     GGML_ASSERT(S_v == GDN_D);
     constexpr int C = GDN_C, D = GDN_D;
     constexpr int64_t SEG = 1024;
@@ -789,13 +737,7 @@ static void gdn_chunk_launch(ggml_backend_cuda_context & ctx,
         const float * s_src = t0 == 0 ? s_d : state_d;
         float * out = dst_d + t0 * S_v * H;
         const int64_t out_s3 = n_tokens * S_v * H;
-        if (nt_sel == 1) {
-            if (mode == 2) { gdn_chunk_scan<1, true ><<<dim3(D / 16, H, n_seqs), 128, 0, stream>>>(wm.get(), uu.get(), qg.get(), kdt.get(), pp.get(), gc.get(), s_src, out, state_d, H, nt, NC, scale, out_s3); }
-            else           { gdn_chunk_scan<1, false><<<dim3(D / 16, H, n_seqs), 128, 0, stream>>>(wm.get(), uu.get(), qg.get(), kdt.get(), pp.get(), gc.get(), s_src, out, state_d, H, nt, NC, scale, out_s3); }
-        } else {
-            if (mode == 2) { gdn_chunk_scan<2, true ><<<dim3(D / 32, H, n_seqs), 128, 0, stream>>>(wm.get(), uu.get(), qg.get(), kdt.get(), pp.get(), gc.get(), s_src, out, state_d, H, nt, NC, scale, out_s3); }
-            else           { gdn_chunk_scan<2, false><<<dim3(D / 32, H, n_seqs), 128, 0, stream>>>(wm.get(), uu.get(), qg.get(), kdt.get(), pp.get(), gc.get(), s_src, out, state_d, H, nt, NC, scale, out_s3); }
-        }
+        gdn_chunk_scan<<<dim3(D / 16, H, n_seqs), 128, 0, stream>>>(wm.get(), uu.get(), qg.get(), kdt.get(), pp.get(), gc.get(), s_src, out, state_d, H, nt, NC, scale, out_s3);
     }
 }
 #endif // GGML_USE_HIP
@@ -844,8 +786,8 @@ static bool gdn_chunk_applies(int device, const ggml_tensor * dst, const ggml_cu
 #if defined(GGML_USE_HIP)
     const ggml_tensor * q = dst->src[0];
     const ggml_tensor * v = dst->src[2];
-    if (gdn_chunk_mode() == 0 || v->ne[0] != GDN_D || q->ne[0] != GDN_D || dst->src[3]->ne[0] != 1 || ggml_get_op_params_i32(dst, 0) > 1 ||
-        v->ne[2] < gdn_chunk_min_tok() || !GGML_CUDA_CC_IS_RDNA3(ggml_cuda_info().devices[device].cc)) {
+    if (!gdn_chunk_enabled() || v->ne[0] != GDN_D || q->ne[0] != GDN_D || dst->src[3]->ne[0] != 1 || ggml_get_op_params_i32(dst, 0) > 1 ||
+        v->ne[2] < 64 || !GGML_CUDA_CC_IS_RDNA3(ggml_cuda_info().devices[device].cc)) {
         return false;
     }
     if (dst->src[6] != nullptr && (ggml_get_op_params_i32(dst, 2) != 0 || (cache != nullptr && cache->in_dst[0] != nullptr))) {

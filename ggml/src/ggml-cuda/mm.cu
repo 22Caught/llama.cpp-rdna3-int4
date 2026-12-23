@@ -443,40 +443,17 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
     if (!ggml_cuda_int4_rotated(src0)) {
         return ggml_cuda_mul_mat_core(ctx, src0, src1, dst);
     }
+    // only the INT4 kernels can read these weights, there is no other path
     GGML_ASSERT(ggml_get_src_scale(dst, 0) == nullptr);
-    if (ggml_cuda_int4_converted(src0)) {
-        // the converted weights are no longer Q4_0, only the INT4 kernels can read them
-        if (src1->ne[1] * src1->ne[2] * src1->ne[3] <= MMVQ_MAX_BATCH_SIZE) {
-            ggml_cuda_int4_matvec(ctx, src0, src1, dst, nullptr);
-            return false;
-        }
-        if (!ggml_cuda_int4_mul_mat(ctx, src0, src1, dst)) {
-            GGML_ABORT("rotated INT4 weight %s was converted in place but its matmul is not supported by the INT4 kernels", src0->name);
-        }
-        return false;
+    if (!ggml_cuda_int4_converted(src0)) {
+        GGML_ABORT("rotated INT4 weight %s: this needs an RDNA3 GPU (gfx1100-gfx1103) and a file made with tools/rdna3-int4-quant", src0->name);
     }
-    if (ggml_cuda_int4_mul_mat(ctx, src0, src1, dst)) {
-        return false;
+    if (src1->ne[1] * src1->ne[2] * src1->ne[3] <= MMVQ_MAX_BATCH_SIZE) {
+        ggml_cuda_int4_matvec(ctx, src0, src1, dst, nullptr);
+    } else if (!ggml_cuda_int4_mul_mat(ctx, src0, src1, dst)) {
+        GGML_ABORT("rotated INT4 weight %s: this matmul is not supported by the INT4 kernels", src0->name);
     }
-    if (src1->ne[1] <= MMVQ_MAX_BATCH_SIZE && ggml_cuda_int4_fused_ok(src1) && src0->ne[0] == src1->ne[0] && dst->type == GGML_TYPE_F32 &&
-        src0->ne[2] == 1 && src0->ne[3] == 1 && !src0->view_src) {
-        // decode: the rotation is fused into the Q8_1 quantization
-        ggml_cuda_mul_mat_vec_q(ctx, src0, src1, nullptr, dst, nullptr);
-        return false;
-    }
-    GGML_ASSERT(src1->type == GGML_TYPE_F32);
-    ggml_cuda_pool_alloc<float> rot(ctx.pool(), ggml_nelements(src1));
-    ggml_cuda_int4_rotate(ctx, src1, rot.get());
-    ggml_tensor src1_rot = *src1;
-    src1_rot.data  = rot.get();
-    src1_rot.extra = nullptr;
-    ggml_tensor * saved = dst->src[1];
-    dst->src[1] = &src1_rot;
-    ggml_cuda_int4_set_prerotated(true);
-    const bool folded = ggml_cuda_mul_mat_core(ctx, src0, &src1_rot, dst);
-    ggml_cuda_int4_set_prerotated(false);
-    dst->src[1] = saved;
-    return folded;
+    return false;
 }
 
 // returns true if a scaled matmul applied its weight scale in-kernel (mmvq/mmq epilogue, cuBLASLt fp8 fold or cuBLAS alpha),

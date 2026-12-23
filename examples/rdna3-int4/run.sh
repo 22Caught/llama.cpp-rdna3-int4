@@ -12,12 +12,11 @@ esac
 export HIP_VISIBLE_DEVICES="${HIP_VISIBLE_DEVICES:-0}"
 # GGML_INT4 is left to the model loader: it turns the INT4 path on (GGML_INT4=3) only for files tagged as rotated INT4, so a
 # standard GGUF started through this script runs normally. Don't set it yourself: a rotated file with the path off gives wrong output
-export GGML_INT4_INPLACE=1 GGML_INT4_27B_ROWS=4
 export GGML_INT4_PREFILL="${GGML_INT4_PREFILL:-fast}"
 if [[ -n "${INT4_HEAD:-}" ]]; then
     [[ -f "$INT4_HEAD" ]] || { echo "INT4_HEAD file not found: $INT4_HEAD" >&2; exit 2; }
-    export GGML_INT4_HEAD_REQUANT=iq4_xs GGML_INT4_HEAD_FILE="$INT4_HEAD"
+    export GGML_INT4_HEAD_FILE="$INT4_HEAD"
 else
-    unset GGML_INT4_HEAD_REQUANT GGML_INT4_HEAD_FILE
+    unset GGML_INT4_HEAD_FILE
 fi
 exec "$INT4_BIN/$tool" -m "$INT4_MODEL" -ngl 99 -t 12 "$@"
