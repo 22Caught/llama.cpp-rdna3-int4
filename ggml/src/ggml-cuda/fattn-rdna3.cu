@@ -1,7 +1,7 @@
 // Flash attention for head size 256 on RDNA3 WMMA (v_wmma_f32_16x16x16_f16), prompt processing only.
 //
 // One 4-wave block owns 64 query rows = (64 / gqa) tokens x gqa heads that share one K/V head, so every K/V tile read from memory
-// serves all gqa heads.  Each wave owns 16 rows.  Per tile of 32 K/V positions:
+// serves all gqa heads.  Each wave owns 16 rows.  If gqa does not divide 64 (Qwen3.8-27B: 24 heads / 4 K/V heads = 6), the last 64 % gqa rows are unused.  Per tile of 32 K/V positions:
 //   S  = Q K^T          (Q f16 in LDS, K tile in LDS, f32 accumulators)
 //   online softmax      (row statistics live in the lanes that hold the row's accumulator elements)
 //   O += P V            (P goes through a small per-wave LDS buffer to become an A operand, V is stored transposed in LDS)
@@ -81,6 +81,7 @@ __global__ void __launch_bounds__(256, 1) fa3_kernel(const fa3_params p) {
     const int gqa = (int) p.gqa;
     const int tok_per_blk = FA_R / gqa;
     const int64_t tok0 = (int64_t) (gridDim.x - 1 - blockIdx.x) * tok_per_blk;      // longest causal prefixes are scheduled first
+    const int64_t tok1 = min(tok0 + tok_per_blk, p.n_tokens);                       // end of this block's tokens, rows at or past it are padding
     const int g = blockIdx.y, seq = blockIdx.z;                 // kv head, sequence
 
     extern __shared__ __align__(16) unsigned char fa3_smem[];
@@ -95,7 +96,7 @@ __global__ void __launch_bounds__(256, 1) fa3_kernel(const fa3_params p) {
         const int64_t tk = tok0 + r / gqa;
         const int head = g * gqa + r % gqa;
         float4 f = make_float4(0.f, 0.f, 0.f, 0.f);
-        if (tk < p.n_tokens) { f = *(const float4 *) (p.q + seq * p.q_nb3 + head * p.q_nb2 + tk * p.q_nb1 + c4 * 16); }
+        if (tk < tok1) { f = *(const float4 *) (p.q + seq * p.q_nb3 + head * p.q_nb2 + tk * p.q_nb1 + c4 * 16); }
         _Float16 * d = qs + r * FA_DP + c4 * 4;
         d[0] = (_Float16) f.x; d[1] = (_Float16) f.y; d[2] = (_Float16) f.z; d[3] = (_Float16) f.w;
     }
@@ -105,7 +106,7 @@ __global__ void __launch_bounds__(256, 1) fa3_kernel(const fa3_params p) {
     __syncthreads();
     const int n_tiles_all = (int) (p.n_kv / FA_KT);
     if (p.mask) {
-        const int ntok = (int) min((int64_t) tok_per_blk, p.n_tokens - tok0);
+        const int ntok = (int) (tok1 - tok0);
         const int per_row = (int) (p.n_kv / 8);
         const char * mb = p.mask + (seq % p.m_ne3) * p.m_nb3;
         int lo = 1 << 30, hi = -1;
@@ -162,7 +163,7 @@ __global__ void __launch_bounds__(256, 1) fa3_kernel(const fa3_params p) {
 #pragma unroll
         for (int i = 0; i < 8; i++) {
             const int row = 16 * wr + 2 * i + hh;
-            const int64_t tk = min(tok0 + row / gqa, p.n_tokens - 1);
+            const int64_t tk = min(tok0 + row / gqa, tok1 - 1);
             if (mb) {
                 const _Float16 * mrow = (const _Float16 *) (mb + tk * p.m_nb1) + kv0;
                 mr[i][0] = mrow[lc]; mr[i][1] = mrow[16 + lc];
@@ -226,7 +227,7 @@ __global__ void __launch_bounds__(256, 1) fa3_kernel(const fa3_params p) {
         const float inv = l > 0.f ? 1.f / l : 0.f;
         const int row = 16 * wr + 2 * i + hh;
         const int64_t tk = tok0 + row / gqa;
-        if (tk >= p.n_tokens) { continue; }
+        if (tk >= tok1) { continue; }
         const int head = g * gqa + row % gqa;
         float * d = (float *) (p.dst + seq * p.d_nb3 + tk * p.d_nb2 + (size_t) head * p.d_nb1);
 #pragma unroll
@@ -251,7 +252,7 @@ bool ggml_cuda_flash_attn_ext_rdna3(ggml_backend_cuda_context & ctx, ggml_tensor
     if (max_bias != 0.f || softcap != 0.f) { return false; }
     if (K->ne[1] % FA_KT != 0 || K->ne[1] != V->ne[1] || K->ne[2] != V->ne[2] || Q->ne[2] % K->ne[2] != 0 || Q->ne[3] != K->ne[3]) { return false; }
     const int gqa = (int) (Q->ne[2] / K->ne[2]);
-    if (gqa < 1 || FA_R % gqa != 0) { return false; }
+    if (gqa < 1 || gqa > FA_R) { return false; }
     if (Q->nb[0] != 4 || (Q->nb[1] % 16) || K->nb[0] != ggml_type_size(K->type) || V->nb[0] != ggml_type_size(V->type)) { return false; }
     // f16 rows are read 16 bytes at a time, q8_0 rows 2 bytes at a time
     const auto rows_aligned = [](const ggml_tensor * t) { const size_t a = t->type == GGML_TYPE_F16 ? 16 : 2; return t->nb[1] % a == 0 && t->nb[2] % a == 0 && (uintptr_t) t->data % a == 0; };
