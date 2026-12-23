@@ -1247,6 +1247,11 @@ struct test_case {
         return reg && strcmp(ggml_backend_reg_name(reg), "HTP") == 0;
     }
 
+    static bool is_rocm_backend(ggml_backend_t backend) {
+        ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(ggml_backend_get_device(backend));
+        return reg && strcmp(ggml_backend_reg_name(reg), "ROCm") == 0;
+    }
+
     virtual double max_nmse_err() {
         return 1e-7;
     }
@@ -6263,6 +6268,10 @@ struct test_gated_delta_net : public test_case {
         if (is_htp_backend(backend) && !kda && (head_size == 64 || head_size == 128) && n_seq_tokens >= 8) {
             return 5e-3;
         }
+        // the RDNA3 chunk kernel multiplies its blocks in F16
+        if (is_rocm_backend(backend) && !kda && head_size == 128 && n_seq_tokens >= 64) {
+            return 5e-6;
+        }
         return test_case::max_nmse_err(backend);
     }
 
@@ -6366,6 +6375,10 @@ struct test_gated_delta_net_replay : public test_case {
     double max_nmse_err(ggml_backend_t backend) override {
         if (is_htp_backend(backend) && !kda && (head_size == 64 || head_size == 128) && n_seq_tokens >= 8) {
             return 5e-3;
+        }
+        // the RDNA3 chunk kernel multiplies its blocks in F16
+        if (is_rocm_backend(backend) && !kda && head_size == 128 && n_seq_tokens >= 64) {
+            return 5e-6;
         }
         return test_case::max_nmse_err(backend);
     }
@@ -16390,6 +16403,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
                     test_cases.emplace_back(new test_flash_attn_ext(hs, hs, 8, {4, 1}, kv, nb, true, false, 0, 0, GGML_PREC_F32, type_KV, type_KV));
                 }
             }
+        }
+    }
+
+    // 6 heads per K/V head (Qwen3.8-27B: 24 / 4), the RDNA3 kernel pads its 64-row blocks
+    for (int nb : { 16, 75, 512, }) {
+        for (ggml_type type_KV : { GGML_TYPE_F16, GGML_TYPE_Q8_0, }) {
+            test_cases.emplace_back(new test_flash_attn_ext(256, 256, 4, {6, 1}, 1024, nb, true, false, 0, 0, GGML_PREC_F32, type_KV, type_KV));
         }
     }
 
