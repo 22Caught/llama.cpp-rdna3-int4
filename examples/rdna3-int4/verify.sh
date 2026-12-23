@@ -252,7 +252,7 @@ stop_server() { [[ -n $srv_pid ]] && kill "$srv_pid" 2>/dev/null && { for _ in $
 trap stop_server EXIT INT TERM
 if (( server )); then
     section "6. Live server (Q8 cache, quality preset, 16k context)"
-    INT4_KV=q8_0 INT4_CTX=16384 INT4_CKPT=0 GGML_INT4_PREFILL=quality \
+    INT4_KV=q8_0 INT4_CTX=16384 INT4_CKPT=0 INT4_DISK=off GGML_INT4_PREFILL=quality \
         "$here/serve.sh" --port "$port" > "$out/server.log" 2>&1 &
     srv_pid=$!
     progress "loading the model into the server"
