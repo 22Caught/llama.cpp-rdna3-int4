@@ -2065,7 +2065,7 @@ static int ggml_cuda_try_fuse_int4(ggml_backend_cuda_context * cuda_ctx, ggml_cg
     // attention output gate: CONT(gate view) -> sigmoid -> MUL(attention, sigmoid) feeding a rotated INT4 matvec (one token): the gate is
     // applied while the matvec rotates
     if (node->op == GGML_OP_CONT && i + 3 < cgraph->n_nodes) {
-        static const bool gate_ok = ggml_cuda_int4_env_on("GGML_MV_GATE");
+        static const bool gate_ok = ggml_cuda_int4_env_on("GGML_MV_GATE") && ggml_cuda_int4_env_on("GGML_MV_ROT"); // applied by the in-matvec rotation
         const ggml_tensor * sg = cgraph->nodes[i + 1];
         const ggml_tensor * mu = cgraph->nodes[i + 2];
         const ggml_tensor * mm = cgraph->nodes[i + 3];
@@ -2095,7 +2095,7 @@ static int ggml_cuda_try_fuse_int4(ggml_backend_cuda_context * cuda_ctx, ggml_cg
     // GDN output: RMS norm (128) * weight, then silu(z) * norm feeding ssm_out (one token): the matvec's rotation applies the norm, no kernel here
     if (node->op == GGML_OP_RMS_NORM && ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL }, {}) &&
         node->src[0]->ne[0] == 128 && node->src[0]->ne[2] == 1 && node->src[0]->ne[3] == 1) {
-        static const bool hn_ok = ggml_cuda_int4_env_on("GGML_MV_HNORM");
+        static const bool hn_ok = ggml_cuda_int4_env_on("GGML_MV_HNORM") && ggml_cuda_int4_env_on("GGML_MV_ROT"); // applied by the in-matvec rotation
         ggml_tensor * nm = cgraph->nodes[i + 1];
         const ggml_tensor * x  = node->src[0];
         const ggml_tensor * wt = nm->src[0] == node ? nm->src[1] : nm->src[0];
