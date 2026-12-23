@@ -1,10 +1,10 @@
 # RDNA3 INT4 Qwen3.8-27B Setup Guide
 
-Last updated Dec 15, 2026. Part of the `qwen38-port` branch of [22Caught/llama.cpp-rdna3-int4](../../README.md).
+Last updated Dec 23, 2026. Part of the `qwen38-port` branch of [22Caught/llama.cpp-rdna3-int4](../../README.md).
 
 ## What you get
 
-The `qwen38-port` branch brings the SILVERTHRONE32 RDNA3 INT4 speed path onto llama.cpp master as of commit `557d166` (Dec 15, 2026): it is that commit's source with the port applied, 28 files changed (about 4,300 added lines, including the check scripts and calibration tools). The same change is also included as a single patch, [`rdna3-int4-qwen27b.patch`](rdna3-int4-qwen27b.patch), next to this guide.
+The `qwen38-port` branch brings the SILVERTHRONE32 RDNA3 INT4 speed path onto llama.cpp master as of commit `557d166` (Dec 15, 2026): it is that commit's source with the port applied, 29 files changed (about 3,900 added lines, including the check scripts and calibration tools). The same change is also included as a single patch, [`rdna3-int4-qwen27b.patch`](rdna3-int4-qwen27b.patch), next to this guide.
 
 It contains the INT4 WMMA kernels, the RDNA3 gated-delta-net prefill and flash-attention kernels, the decode fusions upstream lacks, the IQ4_XS head cache, the launch scripts and the quantization tools, plus Q8 cache support and optional multilingual calibration added in the port. Upstream llama.cpp now does several of the fork's other speedups itself, so those are left to upstream; the table at the end lists them. It leaves out the fork's Ossicle audio changes.
 
@@ -12,10 +12,11 @@ Realistic target on one RX 7900 XT: about 45-48 tokens/s decode and about 1,900-
 
 **What was tested here, and what was not.** The port was prepared in a workspace with no AMD GPU and no ROCm, so nothing ran on a GPU:
 
+- On Dec 23 the kernels ran in a software simulation of the card on a CPU: llama.cpp's own tests for the attention (at this model's head size), gated-delta-net, convolution, norm, RoPE and cache-write kernels passed, and a miniature model with the 27B's head counts gave the same results as a CPU reference to within the 4-bit math's rounding, with F16 and Q8 caches, several conversations at once, and an ordinary Q4_0 model loaded beside it. This checks the arithmetic and which kernels switch on, not speed or how real hardware behaves.
 - Every changed GPU file type-checks for gfx1100 with clang 18, host and device side, using stand-in ROCm headers. A deliberate mistake planted in each new piece of code was caught, so the check really compiles it.
 - The whole tree built and linked in a CPU build, including the model loader, server, benchmark, perplexity tool and backend tests; the loader recognizes a rotated INT4 file. The head-cache tool built against the new ggml.
 - The patch applies cleanly to a fresh checkout of `557d166`; this branch is the result, plus its README, this guide and a few CI workflow changes. The quantization tools work with the newer gguf-py, and the GPTQ math tests and both check scripts pass with stand-in tools.
-- Not tested: actual speed, correctness of output, and whether every fusion fires on the real graph. Step 5 is how you check those; `verify.sh --switches` times each remaining speedup on its own.
+- Not tested: anything on a real GPU, so actual speed and output are still unconfirmed. Step 5 is how you check those; `verify.sh --switches` times each remaining speedup on its own.
 
 ## Requirements
 
@@ -112,7 +113,7 @@ The speedup only works with a specially prepared GGUF: Hadamard-rotated weights,
 3. Download the model.
 
    ```bash
-   huggingface-cli download Qwen/Qwen3.8-27B --local-dir qwen38-27b
+   hf download Qwen/Qwen3.8-27B --local-dir qwen38-27b
    ```
 
 4. Convert to BF16 GGUF. `GGUF_NO_SHARED_INPUT_MERGE=1` is required: it keeps `attn_qkv`/`attn_gate` and `ssm_beta`/`ssm_alpha` as separate tensors, which the tools and fusions expect.
@@ -215,7 +216,9 @@ The launcher uses 12 CPU threads; add `-t <your core count>` at the end if your 
 
 ### Long conversations with a Q8 cache
 
-The patch keeps the RDNA3 speedups with a Q8 cache. The prefill attention kernel reads Q8 directly, and for writing, llama.cpp added its own Q8 attention kernel for RDNA3 on Dec 14. A Q8 cache costs about 34 KB per token (F16: 64 KB), so it roughly doubles your context. It also speeds up decode at long context, because each new token re-reads the whole cache: at 100k tokens that is about 3.4 GB per token with Q8 versus 6.5 GB with F16.
+A Q8 cache costs about 34 KB per token (F16: 64 KB), so it roughly doubles your context. For reading, the RDNA3 prefill attention kernel takes Q8 directly.
+
+Writing slows down as the context fills, because each new token re-reads the whole cache. On the 27B, six attention heads share each cached row. llama.cpp's kernels read a row six times per token with Q8 and three times with F16, so at 100k tokens both come to about 20 GB of reads per token. The card's own caches absorb part of that. llama.cpp's faster Q8 kernel for RDNA3 (Dec 14) reads each row once, but it covers the 4B and 9B (four heads per row), not the 27B.
 
 Best-estimate context on 20 GB (model with the 8-bit output layer about 15.8 GB; the 6-bit layer with the head cache is about 0.3 GB smaller, because the cache overwrites that layer in place; about 0.65 GB left free for the driver):
 
@@ -232,7 +235,7 @@ INT4_KV=q8_0 INT4_CTX=98304 INT4_CKPT=8 GGML_INT4_PREFILL=quality \
   examples/rdna3-int4/serve.sh
 ```
 
-If it runs out of memory at startup, lower `INT4_CTX` (for example 81920 or 65536). Add `--mmproj <file>` at the end for images. Expect decode near 48 tokens/s with a short conversation, dropping toward about 40 tokens/s as the context fills past 100k.
+If it runs out of memory at startup, lower `INT4_CTX` (for example 81920 or 65536). Add `--mmproj <file>` at the end for images. Expect decode near 45-48 tokens/s with a short conversation. How far it drops as the context fills has not been measured: by estimate, somewhere between 20 and 40 tokens/s at 100k. The benchmark below measures it at 32k.
 
 Check the Q8 kernels on your card. The first command measures speed at an empty context and at 32k tokens of history; the second repeats it with the new Q8 prefill kernel off, which shows what it buys you.
 
@@ -266,7 +269,7 @@ INT4_KV=q8_0 INT4_CTX=98304 INT4_CKPT=8 GGML_INT4_PREFILL=quality \
 
 To add n-gram drafting, put `--spec-type ngram-simple` at the end of that command.
 
-**MTP drafting (optional, off by default, not yet run on a GPU).** The INT4 file has no MTP layer, but llama.cpp can take one from a separate, ordinary file. The model guesses two tokens ahead and checks them in one pass; the INT4 kernel reads the weights once for the whole check. The full model still decides every token. On an NVIDIA card, with an ordinary 4-bit 27B, MTP [was measured](https://computingforgeeks.com/qwen4-vs-qwen3-8-27b/) at 82 instead of 47 tokens/s on prose. The gain on this setup is unknown.
+**MTP drafting (optional, off by default, not yet run on a GPU).** The INT4 file has no MTP layer, but llama.cpp can take one from a separate, ordinary file. The model guesses two tokens ahead and checks them in one pass; the INT4 kernel reads the weights once for the whole check. The full model still decides every token. On an NVIDIA card, with an ordinary 4-bit 27B, MTP [was measured](https://computingforgeeks.com/qwen4-vs-qwen3-8-27b/) on prose at 73 instead of 47 tokens/s with two guesses, and 82 with three (`INT4_MTP_N=3`). The gain on this setup is unknown.
 
 To turn it on, set `INT4_MTP` to the draft file; leave it unset to turn it off:
 
@@ -307,7 +310,7 @@ For the 9B (for the 4B, change `9b`/`9B` to `4b`/`4B` throughout):
 
 ```bash
 examples/rdna3-int4/preflight.sh --size 9b
-huggingface-cli download Qwen/Qwen3.5-9B --local-dir qwen35-9b
+hf download Qwen/Qwen3.5-9B --local-dir qwen35-9b
 GGUF_NO_SHARED_INPUT_MERGE=1 python convert_hf_to_gguf.py qwen35-9b \
   --outtype bf16 --no-mtp --outfile qwen35-9b-bf16.gguf
 python tools/rdna3-int4-quant/gptq_layerwise.py --gguf qwen35-9b-bf16.gguf \
@@ -339,15 +342,16 @@ Most problems trace to one fused kernel, and each can be turned off with an envi
 | Decode well under 40 tok/s | A fusion no longer matches upstream's newer Qwen graph | Run the switch table below one at a time; a switch that changes nothing points at the fusion that stopped firing |
 | Wrong or garbage text, normal perplexity in `quality` | Fast preset's 4-bit activations | Use `GGML_INT4_PREFILL=quality` |
 | Garbage text in both presets | Model file or a fusion | Re-run the Step 3 sanity check (--validate 4); then try `GGML_CUDA_DISABLE_FUSION=1` |
+| Stops with "rotated INT4 weight ...: this needs an RDNA3 GPU" | The program is running on another GPU, such as the one built into the CPU | Set `HIP_VISIBLE_DEVICES` as `preflight.sh` says |
 | Crash: "fusion not supported by INT4 matvec" | Upstream tried a fusion the INT4 path cannot do | Report it with the model; this guard was added in the port |
 
 | Switch (set to 0 to disable) | What it controls |
 |---|---|
-| `GGML_FA_RDNA3` | RDNA3 WMMA flash attention for prefill (F16 and Q8 caches) |
+| `GGML_FA_RDNA3` | RDNA3 WMMA flash attention for prefill (F16 and Q8 caches). Its speed on the 27B has never been measured; if reading is faster with it off, leave it off |
 | `GGML_FA_RDNA3_Q8` | Only the Q8 cache support in the RDNA3 prefill attention; F16 caches are unaffected |
 | `GGML_GDN_CHUNK` | The fork's chunked gated-delta-net for prefill. Off, the 7900 XT falls back to upstream's token-by-token kernel and prefill gets much slower |
 | `GGML_MM_SKINNY` | One-kernel matmul for the small bf16 GDN alpha/beta projections in prefill |
-| `GGML_MV_ROT` | Activation rotation inside the decode matvec of the output projections (`ffn_down`, `ssm_out`, `attn_output`) |
+| `GGML_MV_ROT` | Activation rotation inside the decode matvec of the output projections (`ffn_down`, `ssm_out`, `attn_output`). Off, it also turns off the next two, which depend on it |
 | `GGML_MV_GATE` | Attention output gate applied inside the decode matvec |
 | `GGML_MV_HNORM` | GDN output norm applied inside the `ssm_out` decode matvec |
 
@@ -355,7 +359,7 @@ Most problems trace to one fused kernel, and each can be turned off with an envi
 
 ## What changed versus the original fork
 
-The fork branched from llama.cpp on Aug 3, 2026; this version sits on llama.cpp of Dec 15, 2026, about 4.5 months later. Upstream now does several of the fork's speedups itself, so the port keeps only what upstream still lacks, and the newer base brings upstream's Q8 attention kernel for RDNA3, faster model loading on ROCm, leaner long-conversation checkpoints and the fix for a compiler crash with LLVM 21.
+The fork branched from llama.cpp on Aug 3, 2026; this version sits on llama.cpp of Dec 15, 2026, about 4.5 months later. Upstream now does several of the fork's speedups itself, so the port keeps only what upstream still lacks, and the newer base brings upstream's Q8 attention kernel for RDNA3 (used by the 4B and 9B, not the 27B), faster model loading on ROCm, leaner long-conversation checkpoints and the fix for a compiler crash with LLVM 21.
 
 | Area | Change | Why |
 |---|---|---|
@@ -372,6 +376,10 @@ The fork branched from llama.cpp on Aug 3, 2026; this version sits on llama.cpp 
 | Gated-delta-net prefill | The fork's chunked kernel also runs with speculative-decoding replay (it replays the pending tokens first, as upstream's own chunked kernel does), steps aside where upstream's chunked kernel runs, and writes the right place for several sequences longer than 1,024 tokens | Speculative decoding with a draft model or MTP turns replay on (n-gram drafting does not); the old layout would have mixed up outputs only when one batch held several sequences of more than 1,024 tokens each, which needs a batch size above 2,048 |
 | Skinny matmul | Kept for prefill only | Decode uses upstream's bf16 matvec, which does the same |
 | Flash attention | RDNA3 kernel steps aside for upstream's sparse-attention input | It does not support that input |
+| Flash attention on the 27B | RDNA3 kernel accepts any number of heads per K/V head up to 64 (Dec 23) | It required a number that divides 64. The 27B has 6 (24 / 4), so on the 27B it never ran, in the fork or in earlier versions of this port |
+| Speed switches | `GGML_MV_ROT=0` also turns off the gate and norm folds (Dec 23) | They need the in-matvec rotation; without it the program stopped with an error |
+| Development modes | `GGML_INT4=1` and `2`, `GGML_INT4_INPLACE=0`, the kernels for weight groups of 64 and 128, and unused output-head and gated-delta-net variants are removed (Dec 23) | The recipe never uses them. The remaining kernels compile to the same machine code. Files with larger weight groups still work, through the kernel for groups of 32 |
+| Kernel self-tests | A case with 6 heads per K/V head; a rounding limit of 5e-6 for the chunked gated-delta-net on ROCm (Dec 23) | That kernel multiplies in F16, and at upstream's 1e-7 limit 13 of 94 cases would have printed FAIL over differences of 0.03-0.05% |
 | INT4 matvec | Asserts on fusions it cannot do (clamped GLU, shared experts, other GLU types) | Fails loudly instead of computing wrong results |
 | Converter | Added `GGUF_NO_SHARED_INPUT_MERGE=1` | Upstream merges qkv/gate and beta/alpha tensors by default |
 | Quantization tools | Removed the author's hardcoded paths; layer counts read from the GGUF | They pointed at `/mnt/data/...` and assumed 64 layers |

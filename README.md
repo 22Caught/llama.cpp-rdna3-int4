@@ -2,7 +2,7 @@
 
 This branch, `qwen38-port`, brings **Sachin Mahesh's rotated GPTQ INT4 inference path for the AMD Radeon RX 7900 XT** onto a recent llama.cpp (commit [`557d166`](https://github.com/ggml-org/llama.cpp/commit/557d16642f31c0de2a1781b6b5a2d9ab403e83c3), Dec 15, 2026). It is ready to build, and it comes with a step-by-step setup guide for making the model file and running it. The same change is also included as a single patch, [`docs/rdna3-int4/rdna3-int4-qwen27b.patch`](docs/rdna3-int4/rdna3-int4-qwen27b.patch), for applying to official llama.cpp. This is the **December 15, 2026 revision**; see [what changed](#revision-of-december-15-2026).
 
-> **Status: experimental and not yet run on a GPU.** The port compiles for gfx1100 in a syntax check and its Python tools pass their tests, but nobody has measured its speed or output on real hardware yet. Treat every number below as the original author's measurement on his own build, not a result of this port. [What was and was not tested](#what-was-tested).
+> **Status: experimental and not yet run on a GPU.** The port compiles for gfx1100, passes its tests in a software simulation of the card, and its Python tools pass theirs, but nobody has measured its speed or output on real hardware yet. Treat every number below as the original author's measurement on his own build, not a result of this port. [What was and was not tested](#what-was-tested).
 
 ## Why I explored this
 
@@ -37,10 +37,11 @@ The `qwen38-port` branch is an independent port. It is **not affiliated with or 
 | **Dec 3, 2026** | **This fork created**, with the first version of the forward port, on llama.cpp of Nov 19 (`f8caa5e`) |
 | Dec 15, 2026 | Second version, on llama.cpp of Dec 15 (`557d166`) |
 | Dec 16, 2026 | Fixes and optional speculative decoding. The Qwen4 version starts in its own repository, [llama.cpp-rdna3-qwen4](https://github.com/22Caught/llama.cpp-rdna3-qwen4) |
+| Dec 23, 2026 | Fixes found in a software simulation of the card (the RDNA3 attention kernel now runs on the 27B), and unused code removed |
 
 ## Revision of December 15, 2026
 
-This is a new revision of the port, dated December 15, 2026. The first revision, published December 3, 2026, was built on llama.cpp `f8caa5e` (Nov 19, 2026). This one moves to llama.cpp `557d166` (Dec 15, 2026), takes out the parts that llama.cpp now does itself, and keeps only what it still lacks. The patch went from 37 files and about 5,400 added lines to 28 files and about 4,300. The first revision is kept in this branch's history.
+This is a new revision of the port, dated December 15, 2026. The first revision, published December 3, 2026, was built on llama.cpp `f8caa5e` (Nov 19, 2026). This one moves to llama.cpp `557d166` (Dec 15, 2026), takes out the parts that llama.cpp now does itself, and keeps only what it still lacks. The patch went from 37 files and about 5,400 added lines to 29 files and about 3,900. The first revision is kept in this branch's history.
 
 **Taken out, because llama.cpp now does these itself.** The right column says when each change was merged into llama.cpp:
 
@@ -68,9 +69,17 @@ Aug 9 and Oct 14 come before the original fork's own dates because it is built o
 - Dec 16 fix: rotated weights are marked per file. Before, an ordinary Q4_0 model loaded beside the INT4 file, such as a draft model, was mistaken for a rotated one.
 - Dec 16: optional speculative decoding with a separate MTP file (`INT4_MTP`, off by default), and build steps that leave out llama.cpp's web chat page, which contains non-commercial logo material.
 
+**Changes of December 23, 2026.** The fixes were found by running the kernels in a software simulation of the card:
+
+- **The RDNA3 prefill attention kernel now runs on the 27B.** It required the number of heads per K/V head to divide 64. The 4B and 9B have 4, but the 27B has 6, so on the 27B it never ran, and neither did the Q8 cache support added to it. This was already so in the original fork. Its speed on the 27B is unmeasured; `GGML_FA_RDNA3=0` turns it off.
+- `GGML_MV_ROT=0`, which `verify.sh --switches` uses, no longer stops the program with an error.
+- The kernel self-tests cover 6 heads per K/V head, and use a fair rounding limit for the chunked gated-delta-net kernel, which would otherwise have printed FAIL over differences of 0.03-0.05%.
+- The guide no longer says a Q8 cache speeds up writing on the 27B, and quotes the right MTP figures.
+- **About 470 lines of unused code are gone:** the fork's development modes (`GGML_INT4=1` and `2`, `GGML_INT4_INPLACE=0`), the kernels for weight groups of 64 and 128 (the recipe uses 32), and leftover experiments in the output-head and gated-delta-net code. Every kernel that stays compiles to the same RX 7900 XT machine code as before. A rotated model on an AMD card outside the RX 7000 family used to run slowly; now it stops with a clear message.
+
 **Kept from the first revision:** the INT4 WMMA kernels, the RDNA3 prefill attention kernel with Q8 cache support, the small prefill matmul (now for prefill only), the IQ4_XS head cache, the calibration and GPTQ options, the check scripts, and Qwen3.5-4B and 9B support.
 
-**Gained from the newer llama.cpp:** a Q8 attention kernel tuned for RDNA (faster writing with a Q8 cache at long context), faster model loading on ROCm, leaner checkpoints for long conversations, and the fix for a compiler crash with LLVM 21.
+**Gained from the newer llama.cpp:** a Q8 attention kernel tuned for RDNA (faster writing with a Q8 cache on the 4B and 9B; it does not cover the 27B's 6 heads per K/V head), faster model loading on ROCm, leaner checkpoints for long conversations, and the fix for a compiler crash with LLVM 21.
 
 ## What this branch contains
 
@@ -82,7 +91,7 @@ Aug 9 and Oct 14 come before the original fork's own dates because it is built o
 | Port the RDNA3 INT4 speed path onto 557d166 | The port: 25 files, about 4,300 added lines |
 | ci: adapt upstream workflows to this fork | Removes three workflows that cannot run here and moves the Python type check to a GitHub-hosted runner |
 | Add port README and setup guide | This section, [`docs/rdna3-int4/SETUP.md`](docs/rdna3-int4/SETUP.md) and the patch file |
-| Later Dec 15-16 commits | Fixes from two reviews, optional multilingual calibration, and README and guide updates; see [the revision notes](#revision-of-december-15-2026) |
+| Later Dec 15-23 commits | Fixes from three reviews, optional multilingual calibration, and README and guide updates; see [the revision notes](#revision-of-december-15-2026) |
 
 Outside this README, `docs/rdna3-int4/` and `.github/`, the branch is exactly llama.cpp `557d166` with the standalone patch applied.
 
@@ -130,7 +139,8 @@ The port was prepared without access to an AMD GPU:
   - The GPTQ maths tests pass, and with default options the GPTQ script reproduces the original script's output bit for bit.
   - The preflight and verification scripts pass their tests against stand-in tools.
   - The patch applies cleanly to a fresh `557d166` checkout, and this branch's code is the result.
-- **Not done:** any GPU run. Speed, output correctness, and whether each fused kernel fires on the real model graph are unverified. `test-backend-ops` (SETUP.md step 2) and `verify.sh` (step 5) are how to check them; `verify.sh --switches` times each remaining speedup on its own. If you run them, results are welcome as an [issue](https://github.com/22Caught/llama.cpp-rdna3-int4/issues).
+  - On Dec 23 the kernels ran in a software simulation of the card on a CPU: llama.cpp's own tests for them passed, and a miniature model with the 27B's head counts gave the same results as a CPU reference to within the 4-bit math's rounding. That checks the arithmetic and which kernels switch on, not speed or real hardware.
+- **Not done:** any run on a real GPU, so speed and output are unconfirmed. `test-backend-ops` (SETUP.md step 2) and `verify.sh` (step 5) are how to check them; `verify.sh --switches` times each remaining speedup on its own. If you run them, results are welcome as an [issue](https://github.com/22Caught/llama.cpp-rdna3-int4/issues).
 
 ## How this was made
 

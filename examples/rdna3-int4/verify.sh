@@ -131,7 +131,7 @@ esac
 case $size in
     9b) PP512=(6000 5000) PP2048=(5900 4900) TG=(114 100) TG32K=90  TG32K_EXP="about 105-120 (rough estimate)" PPL_MAX=25 GAP=(6 10) GAP_EXP="about +3%" SRV_TG=100 ;;
     4b) PP512=(9900 8300) PP2048=(9500 8000) TG=(180 160) TG32K=140 TG32K_EXP="about 170-190 (rough estimate)" PPL_MAX=30 GAP=(9 13) GAP_EXP="about +7%" SRV_TG=160 ;;
-    *)  PP512=(1800 1500) PP2048=(1700 1400) TG=(44 40)   TG32K=38  TG32K_EXP="about 42-46" PPL_MAX=20 GAP=(6 10) GAP_EXP="about +3%" SRV_TG=40 ;;
+    *)  PP512=(1800 1500) PP2048=(1700 1400) TG=(44 40)   TG32K=32  TG32K_EXP="about 34-45 (rough estimate)" PPL_MAX=20 GAP=(6 10) GAP_EXP="about +3%" SRV_TG=40 ;;
 esac
 if [[ -z ${head:-} ]]; then
     record WARN "model metadata" "couldn't read it: $(tail -1 <<< "$meta" | cut -c1-120)" ""

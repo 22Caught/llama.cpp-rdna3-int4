@@ -272,8 +272,8 @@ EOF
 else
     fail "python3 not installed"
 fi
-if have huggingface-cli; then pass "huggingface-cli found"
-elif have hf; then warn "only the new 'hf' command is installed: in step 3.3 use  hf download  instead of  huggingface-cli download"
+if have hf; then pass "Hugging Face download tool (hf) found"
+elif have huggingface-cli; then warn "only the old huggingface-cli is installed: pip install -U huggingface_hub, or use  huggingface-cli download  where the guide says  hf download"
 else fail "Hugging Face download tool missing: pip install huggingface_hub"; fi
 
 # ---------------------------------------------------------------- files and progress
