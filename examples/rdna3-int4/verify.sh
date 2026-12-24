@@ -96,7 +96,12 @@ echo "RDNA3 INT4 verification -> $out"
 
 # ---------------------------------------------------------------- 0. setup
 section "0. Setup"
-gpu=$( (rocminfo 2>/dev/null || "${ROCM_PATH:-/opt/rocm}/bin/rocminfo" 2>/dev/null) | awk '/Marketing Name:/ && /Radeon/ { sub(/.*Marketing Name:[ \t]+/, ""); print; exit }')
+# the card HIP_VISIBLE_DEVICES selects, as "gfx name|marketing name"
+gpu=$( (rocminfo 2>/dev/null || "${ROCM_PATH:-/opt/rocm}/bin/rocminfo" 2>/dev/null) | awk -v want="${HIP_VISIBLE_DEVICES%%,*}" '
+    /^[ \t]+Name:[ \t]+gfx/          { gfx = $2; mk = "" }
+    /Marketing Name:/ && gfx != ""   { sub(/.*Marketing Name:[ \t]+/, ""); if (n == 0 || n == want) pick = gfx "|" $0; n++; gfx = "" }
+    END                              { print pick }')
+gfx=${gpu%%|*} gpu=${gpu#*|}
 rocm_ver=$(cat "${ROCM_PATH:-/opt/rocm}/.info/version" 2>/dev/null || echo unknown)
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 model_size=$(du -h "$INT4_MODEL" 2>/dev/null | cut -f1)
@@ -133,6 +138,20 @@ case $size in
     4b) PP512=(9900 8300) PP2048=(9500 8000) TG=(180 160) TG32K=140 TG32K_EXP="about 170-190 (rough estimate)" PPL_MAX=30 GAP=(9 13) GAP_EXP="about +7%" SRV_TG=160 ;;
     *)  PP512=(1800 1500) PP2048=(1700 1400) TG=(44 40)   TG32K=32  TG32K_EXP="about 34-45 (rough estimate)" PPL_MAX=20 GAP=(6 10) GAP_EXP="about +3%" SRV_TG=40 ;;
 esac
+# other RDNA3 cards have no measurements yet: scale by compute (reading) and memory bandwidth (writing), and only warn
+est=
+case "$gfx/$gpu" in
+    gfx1100/*|/*) ;;
+    *7700*) est=(66 54) ;;
+    *7800*) est=(70 78) ;;
+    *)      est=(30 30) ;;
+esac
+if [[ -n $est ]]; then
+    PP512=($((PP512[0] * est[0] / 100)) $((PP512[1] * est[0] / 100))) PP2048=($((PP2048[0] * est[0] / 100)) $((PP2048[1] * est[0] / 100)))
+    TG=($((TG[0] * est[1] / 100)) $((TG[1] * est[1] / 100))) TG32K=$((TG32K * est[1] / 100)) SRV_TG=$((SRV_TG * est[1] / 100))
+    TG32K_EXP="about $TG32K+ (estimate for this card)"
+    record INFO "speed targets" "estimated for ${gpu:-$gfx}: only the RX 7900 XT has been measured" ""
+fi
 if [[ -z ${head:-} ]]; then
     record WARN "model metadata" "couldn't read it: $(tail -1 <<< "$meta" | cut -c1-120)" ""
 else
@@ -175,6 +194,7 @@ check_speed() {  # name value fine investigate
     if [[ -z $2 ]]; then record FAIL "$1" "no result (see the bench logs)" "$3+"
     elif ge "$2" "$3"; then record PASS "$1" "$(fmt "$2") tok/s" "$3+"
     elif ge "$2" "$4"; then record WARN "$1" "$(fmt "$2") tok/s, a little low" "$3+"
+    elif [[ -n $est ]]; then record WARN "$1" "$(fmt "$2") tok/s, below the estimate for this card" "$3+"
     else record FAIL "$1" "$(fmt "$2") tok/s" "$3+, investigate under $4"; fi
 }
 pp512=$(bench_val "$out/bench-prefill.json" 512 0 0)

@@ -117,6 +117,7 @@ else
 fi
 
 gfx_idx=-1
+pick=${HIP_VISIBLE_DEVICES:-}; pick=${pick%%,*}   # the card this shell selects, if it does
 rocminfo_bin=$(command -v rocminfo || echo "$rocm/bin/rocminfo")
 if [[ -x $rocminfo_bin ]]; then
     gpus=$("$rocminfo_bin" 2>/dev/null | awk '
@@ -131,11 +132,17 @@ if [[ -x $rocminfo_bin ]]; then
         i=0
         while IFS='|' read -r name mk; do
             info "GPU $i: $name ${mk:+($mk)}"
+            [[ $i == "$pick" ]] && pick_name=$name
             [[ $name == gfx1100 && $gfx_idx -lt 0 ]] && gfx_idx=$i
             [[ $name =~ ^gfx110[12]$ && -z ${other_rdna3:-} ]] && other_rdna3="$i:$name"
             i=$((i + 1))
         done <<< "$gpus"
-        if (( gfx_idx < 0 )) && [[ -n ${other_rdna3:-} && $size != 27b ]]; then
+        if [[ ${pick_name:-} =~ ^gfx110[12]$ && $size != 27b ]]; then
+            target=$pick_name
+            warn "HIP_VISIBLE_DEVICES=$pick selects $target (an RX 7600/7700/7800-class RDNA3 card): not yet run on a real one; build with -DAMDGPU_TARGETS=$target"
+        elif [[ -n ${pick_name:-} && $pick_name != gfx1100 ]]; then
+            fail "HIP_VISIBLE_DEVICES=$pick selects $pick_name$( (( gfx_idx >= 0 )) && echo ", but the RX 7900 is GPU $gfx_idx: export HIP_VISIBLE_DEVICES=$gfx_idx")"
+        elif (( gfx_idx < 0 )) && [[ -n ${other_rdna3:-} && $size != 27b ]]; then
             target=${other_rdna3#*:}
             warn "GPU ${other_rdna3%%:*} is $target (an RX 7600/7700/7800-class RDNA3 card): untested; build with -DAMDGPU_TARGETS=$target and set HIP_VISIBLE_DEVICES=${other_rdna3%%:*}"
         elif (( gfx_idx < 0 )); then
@@ -144,6 +151,9 @@ if [[ -x $rocminfo_bin ]]; then
             pass "gfx1100 is GPU $gfx_idx${HIP_VISIBLE_DEVICES:+ (HIP_VISIBLE_DEVICES=$HIP_VISIBLE_DEVICES)}"
         else
             warn "the RX 7900 is GPU $gfx_idx, not 0: run  export HIP_VISIBLE_DEVICES=$gfx_idx  in every shell (build, GPTQ and run.sh all use GPU 0 otherwise)"
+        fi
+        if [[ -z $pick && -n ${other_rdna3:-} && $size != 27b ]] && (( gfx_idx >= 0 )); then
+            info "to run the $size on GPU ${other_rdna3%%:*} (${other_rdna3#*:}) instead: export HIP_VISIBLE_DEVICES=${other_rdna3%%:*}; one build serves both cards with -DAMDGPU_TARGETS=\"gfx1100;${other_rdna3#*:}\""
         fi
     fi
 else
