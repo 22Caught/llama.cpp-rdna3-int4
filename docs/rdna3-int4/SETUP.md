@@ -261,6 +261,8 @@ INT4_DISK="$HOME/int4-documents" INT4_KV=q8_0 INT4_CTX=98304 GGML_INT4_PREFILL=q
 - **Memory:** up to 8 GB more system RAM while the server runs.
 - **Checkpoints:** `INT4_DISK` sets `INT4_CKPT` to 8 by itself. Don't set it to 0: Qwen's recurrent state can only be picked up at a checkpoint, so everything would be read again.
 - **Privacy:** the files contain the text of your documents. The launcher makes them readable by your user only. To delete everything saved, delete the folder.
+- **Use a separate folder for each `GGML_INT4_PREFILL` setting.** The cache does not notice when you switch: a document read with `fast` keeps its lower-precision state, even if you continue it with `quality`.
+- **Empty the folder after you rebuild with updated code.** The cache does not notice that either, and would go on using state computed by the old build, including a faulty one.
 - **Changing the model file, the cache type (`INT4_KV`) or the drafting setup** makes the saved files unusable for the new setup; documents are then read again.
 
 This is llama.cpp's own prompt cache on disk ([#32303](https://github.com/ggml-org/llama.cpp/pull/32303), Dec 16), brought forward from a newer version. llama.cpp calls it experimental. It was tested here with small models, on a CPU and on the simulated card; not on a real GPU, and not together with MTP drafting.
