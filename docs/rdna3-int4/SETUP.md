@@ -66,9 +66,11 @@ cmake -S . -B build-rdna3 -DCMAKE_BUILD_TYPE=Release \
 cmake --build build-rdna3 --target llama-bench llama-perplexity llama-server test-backend-ops -j 8
 ```
 
-`-DGGML_CUDA_FA_QUANTS=q8_0-q8_0` limits the attention kernels to the two cache types this setup uses, F16 (always built) and Q8, which shortens the build. Current llama.cpp includes Q8 by default; just don't leave it out, or every generated token would first convert the whole cache to F16, which is crippling at long context.
+`-DGGML_CUDA_FA_QUANTS=q8_0-q8_0` limits the attention kernels to the two cache types this setup uses, F16 (always built) and Q8, which shortens the build. Without this option llama.cpp builds Q8 and other types too, so leaving it out only makes the build longer. If you change the list, keep `q8_0-q8_0` in it: without the Q8 kernels, every generated token would first convert the whole cache to F16, which is crippling at long context.
 
 The last two flags leave out llama.cpp's built-in web chat page. A ready-made copy is otherwise downloaded into the server, and it uses a logo package (`@ggml-org/llama-brand`) whose licence includes CC-BY-NC, which forbids commercial use. The server's API is complete without the page. This also works in a build folder that was first built with the page.
+
+**More than one AMD GPU?** Graphics built into the processor count too. Run `export HIP_VISIBLE_DEVICES=<number>` first, with the number `examples/rdna3-int4/preflight.sh` shows for the card you built for. Otherwise the self-test also tries the other one, which this build has no code for.
 
 Then run the GPU kernel self-test. It compares the GPU against the CPU for each operation, including upstream's long-prompt gated-delta-net cases, which run the fork's chunked kernel:
 
@@ -171,7 +173,7 @@ The fork's published SHA-256 for this file only matches if your GGUF is byte-ide
 
 ## Step 5: Benchmark, check quality, serve
 
-The launcher sets the fork's switches (fast prefill, four-row matvecs, head cache); the model loader turns the INT4 path on by itself, only for rotated INT4 files, so a standard GGUF started through the scripts runs normally. Point it at your files once per shell:
+The launcher sets the prefill preset (fast unless you choose quality) and the head cache; the model loader turns the INT4 path on by itself, only for rotated INT4 files, so a standard GGUF started through the scripts runs normally. Point it at your files once per shell:
 
 ```bash
 export INT4_BIN="$PWD/build-rdna3/bin"

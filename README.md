@@ -91,7 +91,7 @@ Aug 9 and Oct 14 come before the original fork's own dates because it is built o
 | Dec 3-4 commits | The first port, onto llama.cpp `f8caa5e` (Nov 19), kept in the history |
 | Move to upstream llama.cpp 557d166 | The source of official llama.cpp at `557d166`, as a snapshot (upstream's own history lives in [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp)) |
 | Port the RDNA3 INT4 speed path onto 557d166 | The port: 25 files, about 4,300 added lines |
-| ci: adapt upstream workflows to this fork | Removes three workflows that cannot run here and moves the Python type check to a GitHub-hosted runner |
+| ci: adapt upstream workflows to this fork | Removes three workflows that cannot run here and moves the Python type check to a GitHub-hosted runner. A later commit (Dec 24) also removes llama.cpp's scheduled, publishing and issue-handling workflows, which build and publish for its own project |
 | Add port README and setup guide | This section, [`docs/rdna3-int4/SETUP.md`](docs/rdna3-int4/SETUP.md) and the patch file |
 | Later Dec 15-23 commits | Fixes from three reviews, optional multilingual calibration, and README and guide updates; see [the revision notes](#revision-of-december-15-2026) |
 
