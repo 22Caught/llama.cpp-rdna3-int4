@@ -190,7 +190,7 @@ def col_perm(suffix, K):
 
 # ------------------------------------------------------------------------------------------------------------------------ calibration data and embeddings
 tok = AutoTokenizer.from_pretrained(a.hf)
-ids = tok(open(a.calib_text).read(), return_tensors="pt").input_ids[0]
+ids = tok(open(a.calib_text, encoding="utf-8").read(), return_tensors="pt").input_ids[0]
 nseq = a.validate if a.validate else a.calib
 if ids.numel() < nseq * a.ctx:
     sys.exit(f"{a.calib_text} has {ids.numel()} tokens; {nseq} sequences of {a.ctx} need {nseq * a.ctx}: add text or lower --calib / --ctx")
