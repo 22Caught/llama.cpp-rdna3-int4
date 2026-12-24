@@ -95,21 +95,18 @@ The speedup only works with a specially prepared GGUF: Hadamard-rotated weights,
 
 2. Choose the calibration text. GPTQ tunes the 4-bit weights on sample text. The default is English WikiText, `wiki.train.raw`, as in the original fork: it suits English and general use, and its roughly 2 million tokens are enough for the long calibration in step 6. With English, go straight to step 3.
 
-   **Optional: multilingual calibration.** If the model will read other languages, calibrating on English only leaves them less protected, so build a mixed file instead. Save plain text in each target language, one UTF-8 file per language or period (for Greek, one file each for Homeric, Classical, Koine, Byzantine and Modern), plus English `wiki.train.raw`. mix_calib.py normalizes everything to Unicode NFC and splits files that have no blank lines between paragraphs, so plain text dumps work as they are. Aim for 800,000 characters per file: the long calibration in step 6 needs over a million tokens in total, and the tool flags files that are short.
+   **Optional: multilingual calibration.** If the model will read other languages, calibrating on English only leaves them less protected, so build a mixed file instead. Save plain text in each target language, one UTF-8 file per language (and one per period for a language whose older forms matter), plus English `wiki.train.raw`. mix_calib.py normalizes everything to Unicode NFC and splits files that have no blank lines between paragraphs, so plain text dumps work as they are. Aim for 800,000 characters per file: the long calibration in step 6 needs over a million tokens in total, and the tool flags files that are short.
 
-   If the work is translating into English, also give English and translation a bigger share. `make_pairs.py` turns parallel text into paragraphs of an original passage followed by its English translation, so calibration sees the same read-then-write-English pattern as your real use. For Greek, Latin and Hebrew, download the parquet file of the [sol-r/ancient-aligned](https://huggingface.co/datasets/sol-r/ancient-aligned) dataset on Hugging Face (about 70,000 passages and verses with English: Homer, Thucydides, Cicero, Ovid, the Septuagint, the Greek New Testament, the Hebrew Bible, the Vulgate), save it as `ancient-aligned.parquet`, and `pip install pyarrow` to read it; if a language name doesn't match, the tool lists the names the file uses. For Arabic, Persian, Turkish and the modern languages, export [Tatoeba](https://tatoeba.org/en/downloads) sentence pairs with English as TSV (add `--english-first` if English is the first language in your export). Two line-by-line matching files also work (`--src original.txt --tgt english.txt`). The command below gives English WikiText double weight; counting the English half of each pair, English is then about a fifth of the mix, and the tool prints each file's share. These datasets carry attribution licences (CC BY-SA, CC BY): fine for calibrating your own model; credit them if you ever publish the calibration file.
+   If the model will mainly translate into English, also give English and translation a bigger share. `make_pairs.py` turns parallel text into paragraphs of an original passage followed by its English translation, so calibration sees the same read-then-write-English pattern as real use. Export [Tatoeba](https://tatoeba.org/en/downloads) sentence pairs with English as TSV (add `--english-first` if English is the first language in your export). Two line-by-line matching files also work (`--src original.txt --tgt english.txt`), and so does a parquet table such as [sol-r/ancient-aligned](https://huggingface.co/datasets/sol-r/ancient-aligned) for historical languages (`--table file.parquet --language <name>`, needs `pyarrow`). The example below gives English WikiText double weight; counting the English half of each pair, English is then about two fifths of the mix, and the tool prints each file's share. These datasets carry attribution licences (CC BY-SA, CC BY): fine for calibrating your own model; credit them if you ever publish the calibration file.
 
    ```bash
-   # Optional: only for the multilingual calibration file
-   pip install pyarrow
-   for l in greek latin hebrew; do
-     python tools/rdna3-int4-quant/make_pairs.py pairs_${l}_en.txt --table ancient-aligned.parquet --language $l
+   # Optional: only for the multilingual calibration file. Example for French, German, Russian and Arabic
+   for l in fra deu rus ara; do
+     python tools/rdna3-int4-quant/make_pairs.py pairs_${l}_en.txt --tsv tatoeba_${l}_eng.tsv
    done
-   python tools/rdna3-int4-quant/make_pairs.py pairs_ar_en.txt --tsv tatoeba_ara_eng.tsv
    python tools/rdna3-int4-quant/mix_calib.py calib_mix.txt --chars 800000 --weight wiki.train.raw=2 \
-     wiki.train.raw pairs_greek_en.txt pairs_latin_en.txt pairs_hebrew_en.txt pairs_ar_en.txt \
-     ar.txt he.txt fa.txt tr.txt it.txt es.txt fr.txt \
-     grc_homeric.txt grc_classical.txt grc_koine.txt grc_byzantine.txt el.txt
+     wiki.train.raw pairs_fra_en.txt pairs_deu_en.txt pairs_rus_en.txt pairs_ara_en.txt \
+     fra.txt deu.txt rus.txt ara.txt
    ```
 
 3. Download the model.
@@ -269,7 +266,7 @@ INT4_DISK="$HOME/int4-documents" INT4_KV=q8_0 INT4_CTX=98304 GGML_INT4_PREFILL=q
 
 This is llama.cpp's own prompt cache on disk ([#32303](https://github.com/ggml-org/llama.cpp/pull/32303), Dec 16), brought forward from a newer version. llama.cpp calls it experimental. It was tested here with small models, on a CPU and on the simulated card; not on a real GPU, and not together with MTP drafting.
 
-## Settings for accurate document work
+## Settings for accuracy with long documents
 
 For faithful quoting and facts from documents, use the `quality` preset, keep every document inside the context, and keep the temperature low. Speculative decoding is off by default, in both of its forms: n-gram (no extra file) and MTP (a separate draft file). Either is an option for faster writing; see below.
 
@@ -283,7 +280,7 @@ For faithful quoting and facts from documents, use the `quality` preset, keep ev
 | Speculative decoding | Off (the default); `--spec-type ngram-simple` is the simplest option | It guesses from earlier text, so it mainly speeds up quoting. The full model checks every guess. Pair it with the quality preset: under fast, long guesses are checked with 4-bit math. |
 | Calibration (Step 3) | 512 × 2,048 samples, --act-order --sequential; the multilingual mix if you read other languages | Long samples protect long-document reading; the mix also protects reading in languages other than English. |
 
-Example launch for document work:
+Example launch with these settings:
 
 ```bash
 INT4_KV=q8_0 INT4_CTX=98304 INT4_CKPT=8 GGML_INT4_PREFILL=quality \

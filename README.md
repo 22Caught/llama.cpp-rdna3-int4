@@ -8,10 +8,10 @@ This branch, `qwen38-port`, brings **Sachin Mahesh's rotated GPTQ INT4 inference
 
 Watching the development of powerful LLMs, from things that could only run on a server to the point where they can run locally, has been very interesting. I sought out a way to maximize what I had on hand. I run a single RX 7900 XT, and I wanted Qwen3.8-27B to be fast enough for everyday use on my own hardware.
 
-I plan to use it for reading and researching hundreds of long documents. These documents range from European to Mediterranean to Middle Eastern languages, ancient to modern. That work needs long context and accurate quoting, so this port adds:
+On top of the original work, this port adds:
 
-- a Q8 cache that keeps the speedups with long documents
-- calibration on those languages instead of English only
+- Q8 cache support, which roughly doubles the context that fits on the card
+- optional calibration on other languages, not only English
 - settings that favor accuracy over raw speed
 
 I've only been working with local AI models for a few months. Hopefully someone can benefit from this specific speed increase, the long context and the reinforced language variety.
