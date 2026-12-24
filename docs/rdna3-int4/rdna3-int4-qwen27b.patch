@@ -1,6 +1,6 @@
-From 123010b7b52978b6e2729f5da047bef0a40280a7 Mon Sep 17 00:00:00 2001
+From 75dc40ea2caabfad1c25b57e743b9e2e869e5576 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Wed, 23 Dec 2026 12:00:00 -0500
+Date: Thu, 24 Dec 2026 12:00:00 -0500
 Subject: [PATCH] rdna3 int4: port the remaining speed path onto llama.cpp
  557d166
 
@@ -68,7 +68,7 @@ Assisted-by: Claude
  tools/rdna3-int4-quant/gptq_layerwise.py      |  286 +++++
  tools/rdna3-int4-quant/head_offset.py         |   20 +
  tools/rdna3-int4-quant/make_pairs.py          |  134 ++
- tools/rdna3-int4-quant/mix_calib.py           |  106 ++
+ tools/rdna3-int4-quant/mix_calib.py           |  126 ++
  .../rdna3-int4-quant/rotate_quantize_split.py |  127 ++
  tools/server/README.md                        |   39 +
  tools/server/server-common.cpp                |   22 +
@@ -78,7 +78,7 @@ Assisted-by: Claude
  tools/server/server-slot-sched.h              |  110 +-
  tools/server/server-task.cpp                  |   56 +-
  tools/server/server-task.h                    |    3 +
- 45 files changed, 4966 insertions(+), 36 deletions(-)
+ 45 files changed, 4986 insertions(+), 36 deletions(-)
  create mode 100755 examples/rdna3-int4/preflight.sh
  create mode 100644 examples/rdna3-int4/quantize_head.cpp
  create mode 100755 examples/rdna3-int4/run.sh
@@ -3894,7 +3894,7 @@ index 83973eb1..79304b16 100644
          for (int nh : { 1, 2, 6, }) {
 diff --git a/tools/rdna3-int4-quant/gptq_layerwise.py b/tools/rdna3-int4-quant/gptq_layerwise.py
 new file mode 100755
-index 00000000..1cb1d439
+index 00000000..f7d71d05
 --- /dev/null
 +++ b/tools/rdna3-int4-quant/gptq_layerwise.py
 @@ -0,0 +1,286 @@
@@ -4090,7 +4090,7 @@ index 00000000..1cb1d439
 +
 +# ------------------------------------------------------------------------------------------------------------------------ calibration data and embeddings
 +tok = AutoTokenizer.from_pretrained(a.hf)
-+ids = tok(open(a.calib_text).read(), return_tensors="pt").input_ids[0]
++ids = tok(open(a.calib_text, encoding="utf-8").read(), return_tensors="pt").input_ids[0]
 +nseq = a.validate if a.validate else a.calib
 +if ids.numel() < nseq * a.ctx:
 +    sys.exit(f"{a.calib_text} has {ids.numel()} tokens; {nseq} sequences of {a.ctx} need {nseq * a.ctx}: add text or lower --calib / --ctx")
@@ -4352,35 +4352,41 @@ index 00000000..66712243
 +print(f"{a.out}: {len(pairs)} pairs read, {len(paras)} paragraphs, {sum(len(p) for p in paras)} characters written")
 diff --git a/tools/rdna3-int4-quant/mix_calib.py b/tools/rdna3-int4-quant/mix_calib.py
 new file mode 100755
-index 00000000..6b5fb95a
+index 00000000..dca4018a
 --- /dev/null
 +++ b/tools/rdna3-int4-quant/mix_calib.py
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,126 @@
 +"""Interleave plain-text files (one per language) into one GPTQ calibration file.
 +
 +Optional: for English and general use, skip this and give gptq_layerwise.py wiki.train.raw directly.
 +
-+Each file contributes up to --chars characters (times its --weight), and paragraphs are interleaved in
++Each file contributes the same amount of text (times its --weight), and paragraphs are interleaved in
 +proportion, so the calibration sequences that gptq_layerwise.py spreads over the file see every language
 +throughout. Text is normalized to Unicode NFC (precomposed accents, as in most web text), blank lines that
 +hold only spaces count as paragraph breaks (WikiText's format), and files without blank lines (one sentence
 +per line) are cut into paragraphs of a few lines.
 +
++Give --tokenizer, so that the amount is counted in the model's tokens: that is what calibration sees. Counted in
++characters (--chars), a language that needs many tokens per character crowds out the others: accented Greek takes
++several times as many as English.
++
 +Use --weight to give a file a bigger share, for example English when the model's job is translating into
 +English, and add translation pairs made with make_pairs.py:
 +
-+    python mix_calib.py calib_mix.txt --chars 800000 --weight wiki.train.raw=2 \\
++    python mix_calib.py calib_mix.txt --tokenizer Qwen/Qwen3.8-27B --weight wiki.train.raw=4 \\
 +        wiki.train.raw pairs_grc_en.txt ar.txt he.txt tr.txt el.txt it.txt es.txt fr.txt
 +"""
-+import argparse, os, re, unicodedata
++import argparse, itertools, os, re, unicodedata
 +from dataclasses import dataclass
 +
 +ap = argparse.ArgumentParser()
 +ap.add_argument("out")
 +ap.add_argument("inputs", nargs="+", help="UTF-8 text files, one per language")
-+ap.add_argument("--chars", type=int, default=400_000, help="characters taken from each file (before --weight)")
++ap.add_argument("--tokenizer", metavar="MODEL", help="model folder or Hugging Face name: count in this model's tokens (recommended)")
++ap.add_argument("--tokens", type=int, default=200_000, help="with --tokenizer: tokens taken from each file (before --weight)")
++ap.add_argument("--chars", type=int, default=400_000, help="without --tokenizer: characters taken from each file (before --weight)")
 +ap.add_argument("--weight", action="append", default=[], metavar="FILE=N",
-+                help="take N times --chars from FILE (by path or file name); repeatable, N may be fractional")
++                help="take N times as much from FILE (by path or file name); repeatable, N may be fractional")
 +ap.add_argument("--para", type=int, default=2000, help="longest paragraph in characters; longer blocks are split at line ends")
 +a = ap.parse_args()
 +
@@ -4396,6 +4402,19 @@ index 00000000..6b5fb95a
 +unused = set(weights) - {p for p in a.inputs} - {os.path.basename(p) for p in a.inputs}
 +if unused:
 +    ap.error(f"--weight names a file that is not an input: {', '.join(sorted(unused))}")
++
++
++def counter():
++    """-> a function that gives the size of each paragraph in a list"""
++    if not a.tokenizer:
++        return lambda paras: [len(p) for p in paras]
++    from transformers import AutoTokenizer
++    tok = AutoTokenizer.from_pretrained(a.tokenizer)
++    return lambda paras: [len(ids) for ids in tok(paras, add_special_tokens=False)["input_ids"]]
++
++
++sizes = counter()
++unit, amount = ("tokens", a.tokens) if a.tokenizer else ("characters", a.chars)
 +
 +
 +def paragraphs(text):
@@ -4421,8 +4440,8 @@ index 00000000..6b5fb95a
 +@dataclass
 +class Source:
 +    name: str
-+    paras: list
-+    chars: int
++    paras: list        # (text, size) in the chosen unit
++    size: int
 +    budget: int
 +    weight: float
 +    pos: int = 0
@@ -4432,36 +4451,37 @@ index 00000000..6b5fb95a
 +sources: list[Source] = []
 +for path in a.inputs:
 +    weight = weights.get(path, weights.get(os.path.basename(path), 1.0))
-+    budget = int(a.chars * weight)
++    budget = int(amount * weight)
 +    with open(path, encoding="utf-8", errors="replace") as f:
 +        text = unicodedata.normalize("NFC", f.read())
-+    taken, n = [], 0
-+    for p in paragraphs(text):
-+        if n >= budget:
-+            break
-+        taken.append(p)
-+        n += len(p)
++    taken, n, paras = [], 0, paragraphs(text)
++    while n < budget and (batch := list(itertools.islice(paras, 64))):
++        for p, size in zip(batch, sizes(batch)):
++            if n >= budget:
++                break
++            taken.append((p, size))
++            n += size
 +    sources.append(Source(os.path.basename(path), taken, n, budget, weight))
 +
 +# interleave by share: always continue the file that is furthest behind its own total
-+total = sum(s.chars for s in sources)
++total = sum(s.size for s in sources)
 +with open(a.out, "w", encoding="utf-8") as out:
 +    live = [s for s in sources if s.paras]
 +    while live:
-+        cur = min(live, key=lambda s: s.done / s.chars)
-+        para = cur.paras[cur.pos]
++        cur = min(live, key=lambda s: s.done / s.size)
++        para, size = cur.paras[cur.pos]
 +        out.write(para + "\n\n")
 +        cur.pos += 1
-+        cur.done += len(para)
++        cur.done += size
 +        if cur.pos == len(cur.paras):
 +            live.remove(cur)
 +
 +for s in sources:
-+    share = 100.0 * s.chars / total if total else 0.0
-+    note = "  (short: add more text)" if s.chars < s.budget // 2 else ""
++    share = 100.0 * s.size / total if total else 0.0
++    note = "  (short: add more text)" if s.size < s.budget // 2 else ""
 +    w = f", weight {s.weight:g}" if s.weight != 1.0 else ""
-+    print(f"{s.name}: {len(s.paras)} paragraphs, {s.chars} characters, {share:.1f}% of the mix{w}{note}")
-+print("wrote", a.out)
++    print(f"{s.name}: {len(s.paras)} paragraphs, {s.size} {unit}, {share:.1f}% of the mix{w}{note}")
++print(f"wrote {a.out}: {total} {unit}")
 diff --git a/tools/rdna3-int4-quant/rotate_quantize_split.py b/tools/rdna3-int4-quant/rotate_quantize_split.py
 new file mode 100755
 index 00000000..deb2bba1

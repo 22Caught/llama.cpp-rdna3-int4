@@ -79,6 +79,8 @@ Aug 9 and Oct 14 come before the original fork's own dates because it is built o
 - **`preflight.sh` and `verify.sh` follow the card you choose.** With an RX 7900 and a second RDNA3 card in one PC, preflight ignored `HIP_VISIBLE_DEVICES` and rejected a correct build for the second card. Cards other than the RX 7900 now get estimated speed targets that only warn.
 - **About 470 lines of unused code are gone:** the fork's development modes (`GGML_INT4=1` and `2`, `GGML_INT4_INPLACE=0`), the kernels for weight groups of 64 and 128 (the recipe uses 32), and leftover experiments in the output-head and gated-delta-net code. Every kernel that stays compiles to the same RX 7900 XT machine code as before. A rotated model on an AMD card outside the RX 7000 family used to run slowly; now it stops with a clear message.
 
+**Change of December 24, 2026.** `mix_calib.py --tokenizer` balances a multilingual calibration mix by the model's tokens. Counted in characters, as before, a language that needs many tokens per character took far more than its share. The default English calibration is unaffected.
+
 **Kept from the first revision:** the INT4 WMMA kernels, the RDNA3 prefill attention kernel with Q8 cache support, the small prefill matmul (now for prefill only), the IQ4_XS head cache, the calibration and GPTQ options, the check scripts, and Qwen3.5-4B and 9B support.
 
 **Gained from the newer llama.cpp:** a Q8 attention kernel tuned for RDNA (faster writing with a Q8 cache on the 4B and 9B; it does not cover the 27B's 6 heads per K/V head), faster model loading on ROCm, leaner checkpoints for long conversations, and the fix for a compiler crash with LLVM 21.
