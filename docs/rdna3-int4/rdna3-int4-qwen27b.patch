@@ -1,4 +1,4 @@
-From 27606647a7c1dad885c1099bab183f0df19faac2 Mon Sep 17 00:00:00 2001
+From 123010b7b52978b6e2729f5da047bef0a40280a7 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 23 Dec 2026 12:00:00 -0500
 Subject: [PATCH] rdna3 int4: port the remaining speed path onto llama.cpp
@@ -33,52 +33,52 @@ its tests; INT4_DISK in serve.sh turns it on.
 
 Assisted-by: Claude
 ---
- common/arg.cpp                                  |   30 +
- common/common.h                                 |    3 +
- conversion/qwen.py                              |    4 +-
- examples/rdna3-int4/preflight.sh                |  342 +++++++
- examples/rdna3-int4/quantize_head.cpp           |   35 +
- examples/rdna3-int4/run.sh                      |   22 +
- examples/rdna3-int4/serve.sh                    |   49 +
- examples/rdna3-int4/verify.sh                   |  394 ++++++++
- ggml/include/ggml.h                             |    1 +
- ggml/src/ggml-cuda/fattn-rdna3.cu               |  294 ++++++
- ggml/src/ggml-cuda/fattn-rdna3.cuh              |    6 +
- ggml/src/ggml-cuda/fattn.cu                     |    4 +
- ggml/src/ggml-cuda/fusion.cu                    |  299 +++++-
- ggml/src/ggml-cuda/fusion.cuh                   |    3 +
- ggml/src/ggml-cuda/gated_delta_net.cu           |  397 ++++++++
- ggml/src/ggml-cuda/ggml-cuda.cu                 |    5 +
- ggml/src/ggml-cuda/int4-wmma.cu                 | 1121 +++++++++++++++++++++++
- ggml/src/ggml-cuda/int4-wmma.cuh                |   34 +
- ggml/src/ggml-cuda/mm-skinny-rdna3.cu           |  125 +++
- ggml/src/ggml-cuda/mm-skinny-rdna3.cuh          |    6 +
- ggml/src/ggml-cuda/mm.cu                        |   27 +-
- ggml/src/ggml-cuda/mmvq.cu                      |    7 +
- scripts/ui-assets.cmake                         |    6 +
- src/llama-context.cpp                           |   63 ++
- src/llama-ext.h                                 |    4 +
- src/llama-io.h                                  |    2 +
- src/llama-kv-cache-dsv4.cpp                     |    2 +-
- src/llama-kv-cache.cpp                          |    7 +
- src/llama-memory-recurrent.cpp                  |    6 +
- src/llama-model-loader.cpp                      |   14 +
- src/llama-model-loader.h                        |    1 +
- tests/test-backend-ops.cpp                      |   20 +
- tools/rdna3-int4-quant/gptq_layerwise.py        |  286 ++++++
- tools/rdna3-int4-quant/head_offset.py           |   20 +
- tools/rdna3-int4-quant/make_pairs.py            |  134 +++
- tools/rdna3-int4-quant/mix_calib.py             |  106 +++
- tools/rdna3-int4-quant/rotate_quantize_split.py |  127 +++
- tools/server/README.md                          |   39 +
- tools/server/server-common.cpp                  |   22 +
- tools/server/server-common.h                    |   25 +
- tools/server/server-context.cpp                 |   51 +-
- tools/server/server-slot-sched.cpp              |  660 ++++++++++++-
- tools/server/server-slot-sched.h                |  110 ++-
- tools/server/server-task.cpp                    |   56 +-
- tools/server/server-task.h                      |    3 +
- 45 files changed, 4936 insertions(+), 36 deletions(-)
+ common/arg.cpp                                |   30 +
+ common/common.h                               |    3 +
+ conversion/qwen.py                            |    4 +-
+ examples/rdna3-int4/preflight.sh              |  352 ++++++
+ examples/rdna3-int4/quantize_head.cpp         |   35 +
+ examples/rdna3-int4/run.sh                    |   22 +
+ examples/rdna3-int4/serve.sh                  |   49 +
+ examples/rdna3-int4/verify.sh                 |  414 ++++++
+ ggml/include/ggml.h                           |    1 +
+ ggml/src/ggml-cuda/fattn-rdna3.cu             |  294 +++++
+ ggml/src/ggml-cuda/fattn-rdna3.cuh            |    6 +
+ ggml/src/ggml-cuda/fattn.cu                   |    4 +
+ ggml/src/ggml-cuda/fusion.cu                  |  299 ++++-
+ ggml/src/ggml-cuda/fusion.cuh                 |    3 +
+ ggml/src/ggml-cuda/gated_delta_net.cu         |  397 ++++++
+ ggml/src/ggml-cuda/ggml-cuda.cu               |    5 +
+ ggml/src/ggml-cuda/int4-wmma.cu               | 1121 +++++++++++++++++
+ ggml/src/ggml-cuda/int4-wmma.cuh              |   34 +
+ ggml/src/ggml-cuda/mm-skinny-rdna3.cu         |  125 ++
+ ggml/src/ggml-cuda/mm-skinny-rdna3.cuh        |    6 +
+ ggml/src/ggml-cuda/mm.cu                      |   27 +-
+ ggml/src/ggml-cuda/mmvq.cu                    |    7 +
+ scripts/ui-assets.cmake                       |    6 +
+ src/llama-context.cpp                         |   63 +
+ src/llama-ext.h                               |    4 +
+ src/llama-io.h                                |    2 +
+ src/llama-kv-cache-dsv4.cpp                   |    2 +-
+ src/llama-kv-cache.cpp                        |    7 +
+ src/llama-memory-recurrent.cpp                |    6 +
+ src/llama-model-loader.cpp                    |   14 +
+ src/llama-model-loader.h                      |    1 +
+ tests/test-backend-ops.cpp                    |   20 +
+ tools/rdna3-int4-quant/gptq_layerwise.py      |  286 +++++
+ tools/rdna3-int4-quant/head_offset.py         |   20 +
+ tools/rdna3-int4-quant/make_pairs.py          |  134 ++
+ tools/rdna3-int4-quant/mix_calib.py           |  106 ++
+ .../rdna3-int4-quant/rotate_quantize_split.py |  127 ++
+ tools/server/README.md                        |   39 +
+ tools/server/server-common.cpp                |   22 +
+ tools/server/server-common.h                  |   25 +
+ tools/server/server-context.cpp               |   51 +-
+ tools/server/server-slot-sched.cpp            |  660 +++++++++-
+ tools/server/server-slot-sched.h              |  110 +-
+ tools/server/server-task.cpp                  |   56 +-
+ tools/server/server-task.h                    |    3 +
+ 45 files changed, 4966 insertions(+), 36 deletions(-)
  create mode 100755 examples/rdna3-int4/preflight.sh
  create mode 100644 examples/rdna3-int4/quantize_head.cpp
  create mode 100755 examples/rdna3-int4/run.sh
@@ -175,10 +175,10 @@ index c48f43a3..260b2abd 100644
  
 diff --git a/examples/rdna3-int4/preflight.sh b/examples/rdna3-int4/preflight.sh
 new file mode 100755
-index 00000000..07b1c24f
+index 00000000..6ab6eb89
 --- /dev/null
 +++ b/examples/rdna3-int4/preflight.sh
-@@ -0,0 +1,342 @@
+@@ -0,0 +1,352 @@
 +#!/usr/bin/env bash
 +# Preflight check for the RDNA3 INT4 Qwen3.8-27B setup (docs/rdna3-int4/SETUP.md).
 +# Read-only: it inspects the machine and your files and changes nothing.
@@ -298,6 +298,7 @@ index 00000000..07b1c24f
 +fi
 +
 +gfx_idx=-1
++pick=${HIP_VISIBLE_DEVICES:-}; pick=${pick%%,*}   # the card this shell selects, if it does
 +rocminfo_bin=$(command -v rocminfo || echo "$rocm/bin/rocminfo")
 +if [[ -x $rocminfo_bin ]]; then
 +    gpus=$("$rocminfo_bin" 2>/dev/null | awk '
@@ -312,11 +313,17 @@ index 00000000..07b1c24f
 +        i=0
 +        while IFS='|' read -r name mk; do
 +            info "GPU $i: $name ${mk:+($mk)}"
++            [[ $i == "$pick" ]] && pick_name=$name
 +            [[ $name == gfx1100 && $gfx_idx -lt 0 ]] && gfx_idx=$i
 +            [[ $name =~ ^gfx110[12]$ && -z ${other_rdna3:-} ]] && other_rdna3="$i:$name"
 +            i=$((i + 1))
 +        done <<< "$gpus"
-+        if (( gfx_idx < 0 )) && [[ -n ${other_rdna3:-} && $size != 27b ]]; then
++        if [[ ${pick_name:-} =~ ^gfx110[12]$ && $size != 27b ]]; then
++            target=$pick_name
++            warn "HIP_VISIBLE_DEVICES=$pick selects $target (an RX 7600/7700/7800-class RDNA3 card): not yet run on a real one; build with -DAMDGPU_TARGETS=$target"
++        elif [[ -n ${pick_name:-} && $pick_name != gfx1100 ]]; then
++            fail "HIP_VISIBLE_DEVICES=$pick selects $pick_name$( (( gfx_idx >= 0 )) && echo ", but the RX 7900 is GPU $gfx_idx: export HIP_VISIBLE_DEVICES=$gfx_idx")"
++        elif (( gfx_idx < 0 )) && [[ -n ${other_rdna3:-} && $size != 27b ]]; then
 +            target=${other_rdna3#*:}
 +            warn "GPU ${other_rdna3%%:*} is $target (an RX 7600/7700/7800-class RDNA3 card): untested; build with -DAMDGPU_TARGETS=$target and set HIP_VISIBLE_DEVICES=${other_rdna3%%:*}"
 +        elif (( gfx_idx < 0 )); then
@@ -325,6 +332,9 @@ index 00000000..07b1c24f
 +            pass "gfx1100 is GPU $gfx_idx${HIP_VISIBLE_DEVICES:+ (HIP_VISIBLE_DEVICES=$HIP_VISIBLE_DEVICES)}"
 +        else
 +            warn "the RX 7900 is GPU $gfx_idx, not 0: run  export HIP_VISIBLE_DEVICES=$gfx_idx  in every shell (build, GPTQ and run.sh all use GPU 0 otherwise)"
++        fi
++        if [[ -z $pick && -n ${other_rdna3:-} && $size != 27b ]] && (( gfx_idx >= 0 )); then
++            info "to run the $size on GPU ${other_rdna3%%:*} (${other_rdna3#*:}) instead: export HIP_VISIBLE_DEVICES=${other_rdna3%%:*}; one build serves both cards with -DAMDGPU_TARGETS=\"gfx1100;${other_rdna3#*:}\""
 +        fi
 +    fi
 +else
@@ -647,10 +657,10 @@ index 00000000..0707fd4a
 +    --ctx-checkpoints "$ckpt" --fit off "${spec[@]}" "$@"
 diff --git a/examples/rdna3-int4/verify.sh b/examples/rdna3-int4/verify.sh
 new file mode 100755
-index 00000000..0819065a
+index 00000000..f9b8dc09
 --- /dev/null
 +++ b/examples/rdna3-int4/verify.sh
-@@ -0,0 +1,394 @@
+@@ -0,0 +1,414 @@
 +#!/usr/bin/env bash
 +# Full check of a finished RDNA3 INT4 setup (docs/rdna3-int4/SETUP.md): the model file, GPU kernel self-tests,
 +# speed, quality, the Q8 cache, and a live server test with exact-quote and translation questions.
@@ -749,7 +759,12 @@ index 00000000..0819065a
 +
 +# ---------------------------------------------------------------- 0. setup
 +section "0. Setup"
-+gpu=$( (rocminfo 2>/dev/null || "${ROCM_PATH:-/opt/rocm}/bin/rocminfo" 2>/dev/null) | awk '/Marketing Name:/ && /Radeon/ { sub(/.*Marketing Name:[ \t]+/, ""); print; exit }')
++# the card HIP_VISIBLE_DEVICES selects, as "gfx name|marketing name"
++gpu=$( (rocminfo 2>/dev/null || "${ROCM_PATH:-/opt/rocm}/bin/rocminfo" 2>/dev/null) | awk -v want="${HIP_VISIBLE_DEVICES%%,*}" '
++    /^[ \t]+Name:[ \t]+gfx/          { gfx = $2; mk = "" }
++    /Marketing Name:/ && gfx != ""   { sub(/.*Marketing Name:[ \t]+/, ""); if (n == 0 || n == want) pick = gfx "|" $0; n++; gfx = "" }
++    END                              { print pick }')
++gfx=${gpu%%|*} gpu=${gpu#*|}
 +rocm_ver=$(cat "${ROCM_PATH:-/opt/rocm}/.info/version" 2>/dev/null || echo unknown)
 +commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 +model_size=$(du -h "$INT4_MODEL" 2>/dev/null | cut -f1)
@@ -786,6 +801,20 @@ index 00000000..0819065a
 +    4b) PP512=(9900 8300) PP2048=(9500 8000) TG=(180 160) TG32K=140 TG32K_EXP="about 170-190 (rough estimate)" PPL_MAX=30 GAP=(9 13) GAP_EXP="about +7%" SRV_TG=160 ;;
 +    *)  PP512=(1800 1500) PP2048=(1700 1400) TG=(44 40)   TG32K=32  TG32K_EXP="about 34-45 (rough estimate)" PPL_MAX=20 GAP=(6 10) GAP_EXP="about +3%" SRV_TG=40 ;;
 +esac
++# other RDNA3 cards have no measurements yet: scale by compute (reading) and memory bandwidth (writing), and only warn
++est=
++case "$gfx/$gpu" in
++    gfx1100/*|/*) ;;
++    *7700*) est=(66 54) ;;
++    *7800*) est=(70 78) ;;
++    *)      est=(30 30) ;;
++esac
++if [[ -n $est ]]; then
++    PP512=($((PP512[0] * est[0] / 100)) $((PP512[1] * est[0] / 100))) PP2048=($((PP2048[0] * est[0] / 100)) $((PP2048[1] * est[0] / 100)))
++    TG=($((TG[0] * est[1] / 100)) $((TG[1] * est[1] / 100))) TG32K=$((TG32K * est[1] / 100)) SRV_TG=$((SRV_TG * est[1] / 100))
++    TG32K_EXP="about $TG32K+ (estimate for this card)"
++    record INFO "speed targets" "estimated for ${gpu:-$gfx}: only the RX 7900 XT has been measured" ""
++fi
 +if [[ -z ${head:-} ]]; then
 +    record WARN "model metadata" "couldn't read it: $(tail -1 <<< "$meta" | cut -c1-120)" ""
 +else
@@ -828,6 +857,7 @@ index 00000000..0819065a
 +    if [[ -z $2 ]]; then record FAIL "$1" "no result (see the bench logs)" "$3+"
 +    elif ge "$2" "$3"; then record PASS "$1" "$(fmt "$2") tok/s" "$3+"
 +    elif ge "$2" "$4"; then record WARN "$1" "$(fmt "$2") tok/s, a little low" "$3+"
++    elif [[ -n $est ]]; then record WARN "$1" "$(fmt "$2") tok/s, below the estimate for this card" "$3+"
 +    else record FAIL "$1" "$(fmt "$2") tok/s" "$3+, investigate under $4"; fi
 +}
 +pp512=$(bench_val "$out/bench-prefill.json" 512 0 0)

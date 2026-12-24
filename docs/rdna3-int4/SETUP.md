@@ -325,7 +325,8 @@ What changes:
 - **Step 3:** the same commands and calibration options, with the model's own names (below). Keep `--embd q8_0`. The 4B uses one word table for both reading and writing ("tied embeddings"), so that option covers both; nothing else changes.
 - **Step 4:** skip it; the head cache is for the 27B only.
 - **Step 5:** point `INT4_MODEL` at the new file, leave `INT4_HEAD` unset, and set `INT4_ALIAS` to the name the server should report. Both models fit their full context on a 20 GB card. `verify.sh` recognises the model from the file and uses its own speed targets.
-- **Other RDNA3 cards:** on an RX 7600/7700/7800, build with `-DAMDGPU_TARGETS=gfx1101` (or `gfx1102`; preflight tells you which). That's untested; the 9B fits a 12 GB card comfortably.
+- **Other RDNA3 cards:** on an RX 7600/7700/7800, build with `-DAMDGPU_TARGETS=gfx1101` (or `gfx1102`; preflight tells you which). No real one has been tested. In a simulation of a 12 GB RX 7700 XT, the kernels gave the same output as on a simulated RX 7900 XT, and the 9B used about 6 GB with 32k tokens of Q8 cache and 10.3 GB with the full 262,144. `verify.sh` uses estimated speeds for these cards and only warns.
+- **Two cards in one PC:** build once for both with `-DAMDGPU_TARGETS="gfx1100;gfx1101"`, then choose the card in each shell with `HIP_VISIBLE_DEVICES` (preflight lists the numbers). The model file doesn't depend on the card, so make it on the faster one.
 
 For the 9B (for the 4B, change `9b`/`9B` to `4b`/`4B` throughout):
 
